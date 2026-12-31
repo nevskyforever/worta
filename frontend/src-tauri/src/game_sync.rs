@@ -376,19 +376,36 @@ pub fn growth_effect(
 }
 
 pub(crate) fn global_streak_reward(before: &Value, length: u64) -> Result<(f64, f64)> {
-    let coins = if length == 1 {
-        50.0 * float(&before["coin_coefficient"])?
+    let coins = float(&before["coin_coefficient"])?;
+    let (level, experience) = if length == 1 {
+        (1, 0.0)
     } else {
-        10.0 * length as f64
-            * float(&before["coin_coefficient"])?
-            * (1.0 + (before["level"].as_u64().ok_or("invalid_game_payload")? - 1) as f64 * 0.15)
+        (
+            before["level"].as_u64().ok_or("invalid_game_payload")?,
+            float(&before["experience_coefficient"])?,
+        )
+    };
+    Ok(global_streak_amounts(length, level, coins, experience))
+}
+
+/// Quote unrounded coefficients without persisting a reader's temporary effects.
+pub(crate) fn global_streak_amounts(
+    length: u64,
+    level: u64,
+    coin_cf: f64,
+    experience_cf: f64,
+) -> (f64, f64) {
+    let coins = if length == 1 {
+        50.0 * coin_cf
+    } else {
+        10.0 * length as f64 * coin_cf * (1.0 + (level - 1) as f64 * 0.15)
     };
     let xp = if length == 1 {
         0.0
     } else {
-        1000.0 * length as f64 * float(&before["experience_coefficient"])?
+        1000.0 * length as f64 * experience_cf
     };
-    Ok((tenth(coins), tenth(xp)))
+    (tenth(coins), tenth(xp))
 }
 
 /// Derive both inputs from the account immediately before the writing reward.

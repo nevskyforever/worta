@@ -82,10 +82,11 @@ const decimal = (value:number):string => {
 }
 const tenth = (value:number) => Math.max(0,Math.ceil((value-1e-9)*10)/10)
 export function streakReward(account: AccountGameBase, length: number): GameReward {
-  const coins = amount(account.coin_coefficient)
-  const xp = amount(account.experience_coefficient)
+  return streakRewardForCoefficients(length, account.level, amount(account.coin_coefficient), amount(account.experience_coefficient))
+}
+export function streakRewardForCoefficients(length: number, level: number, coins: number, xp: number): GameReward {
   return {
-    coins: decimal(tenth(length === 1 ? 50 * coins : 10 * length * coins * (1 + (account.level - 1) * 0.15))),
+    coins: decimal(tenth(length === 1 ? 50 * coins : 10 * length * coins * (1 + (level - 1) * 0.15))),
     experience: decimal(tenth(length === 1 ? 0 : 1000 * length * xp)),
   }
 }

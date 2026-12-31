@@ -51,3 +51,12 @@ it('does not request a game projection when global streaks are disabled', async 
   expect(await projectsApi.globalStreak()).toEqual({ enabled: false, status: 'Off', length: 0, max_length: 0 })
   expect(invoke).not.toHaveBeenCalled()
 })
+
+it('skips the game read if the user closed the dialog while loading settings', async () => {
+  settings(true)
+  const controller = new AbortController()
+  const reading = projectsApi.globalStreak(controller.signal)
+  controller.abort()
+  await expect(reading).rejects.toMatchObject({ name: 'AbortError' })
+  expect(invoke).not.toHaveBeenCalled()
+})

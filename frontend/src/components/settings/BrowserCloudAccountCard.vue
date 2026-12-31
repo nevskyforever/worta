@@ -20,10 +20,10 @@ import { catalogView, type CatalogEdit } from '@/platform/web/webCatalog'
 import { sparklesOutline, searchOutline, folderOpenOutline, chevronForwardOutline, chevronDownOutline } from 'ionicons/icons'
 import ProjectCardContent from '@/components/projects/ProjectCardContent.vue'
 import { progressDisplay } from '@/cloud/progressTransition'
-import { projectDaySymbols } from '@/platform/web/writingDay'
+import { projectDaySymbols, writingDate } from '@/platform/web/writingDay'
 import { progressMicros } from '@/cloud/progressCodec'
 import { progressPercentage } from '@/core/projects/calculations'
-import type { UnitCode } from '@/types/api'
+import type { GlobalStreakSummary, UnitCode } from '@/types/api'
 import { RouterLink } from 'vue-router'
 import WebRegistrationLink from './WebRegistrationLink.vue'
 import CloudLegalReviewDialog from '@/components/agreement/CloudLegalReviewDialog.vue'
@@ -1069,6 +1069,28 @@ async function refreshSection() {
   else if (gameReader.value) await gameReader.value.refreshSection()
   else await requestCatalog(true)
 }
+async function loadStreak(signal: AbortSignal): Promise<GlobalStreakSummary | null> {
+  signal.throwIfAborted()
+  const opened = new Date()
+  const catalog = cloudCatalogController
+  const projects = cloudProjects.value
+  const id = gameSource.value
+  if (!props.workspacePage || session.status !== 'unlocked' || !catalog || !projects
+    || (!id && projects.cloud_project_count !== 0)) throw new Error('unavailable')
+  const active = AbortSignal.any([signal, catalog.signal])
+  // Read the account without replacing an open project, running calendar
+  // actions or using the catalog's cached transport.
+  const [read, { values }] = await Promise.all([
+    id ? session.readCloudProject(id, active, 'recovery') : session.readEmptyCatalog(active),
+    session.preferences(active),
+  ])
+  active.throwIfAborted()
+  if (session.status !== 'unlocked' || projects !== cloudProjects.value) throw new Error('unavailable')
+  if (!read.game) return null
+  return globalStreakView(read.game, writingDate(opened, values.start_day_time),
+    values.global_streak !== false, values.game_mode !== false, opened)
+}
+
 async function loadSearch(signal: AbortSignal, retry = false) {
   // Retrying a failed catalog must keep the active editor mounted. The shell
   // waits for the refreshed reads before rebuilding the search index.
@@ -1091,7 +1113,7 @@ async function loadSearch(signal: AbortSignal, retry = false) {
   return result
 }
 
-defineExpose({ refreshDisabled, refreshSection, loadSearch, notificationHost, selectionLoading, refreshSelection, capacity, syncEnabled, syncChanging, changeSync, accountProjects, inspectProject, noProjects: computed(() => words.value.noCloudProjects), busy, error, connectedUsername, refreshingProjects, projectRefreshError, loadCloudCatalog, lock, logout, newProject, showProjects, locationInSection, restoreSection, canLeave, globalStreak, projectResource, projectOpen })
+defineExpose({ refreshDisabled, refreshSection, loadSearch, loadStreak, notificationHost, selectionLoading, refreshSelection, capacity, syncEnabled, syncChanging, changeSync, accountProjects, inspectProject, noProjects: computed(() => words.value.noCloudProjects), busy, error, connectedUsername, refreshingProjects, projectRefreshError, loadCloudCatalog, lock, logout, newProject, showProjects, locationInSection, restoreSection, canLeave, globalStreak, projectResource, projectOpen })
 </script>
 
 <template>
@@ -1189,7 +1211,7 @@ defineExpose({ refreshDisabled, refreshSection, loadSearch, notificationHost, se
         data-testid="project-catalog-loading" :title="t('Загружаем проекты')" loading />
       <section v-else-if="workspacePage && cloudCatalogOpen" class="web-projects__catalog" :class="{ 'phone-catalog': phoneCatalog }" :aria-label="t('Проекты')" data-testid="server-cloud-project-catalog">
         <p v-if="cloudCreateSaved" role="status">{{ createWords.saved }}</p>
-        <WorkspaceSummaries v-if="section === 'project'" class="web-summaries" :phone="phoneCatalog" :symbols="preferences?.snapshot.value?.values.show_written_today_in_all_projects === false ? undefined : todaySymbols" :global-streak="globalStreak" />
+        <WorkspaceSummaries v-if="section === 'project'" class="web-summaries" :phone="phoneCatalog" :symbols="preferences?.snapshot.value?.values.show_written_today_in_all_projects === false ? undefined : todaySymbols" :global-streak="globalStreak" :load-streak="loadStreak" />
         <ProjectToolbar :phone="phoneCatalog" :compact="compact" @toggle-layout="toggleLayout" v-if="!section || section === 'project'" v-model:search="search" :status="statusFilter" :sort="sort"
           @update:status="changeFilter($event,sort)" @update:sort="changeFilter(statusFilter,$event)" />
         <div v-else class="project-toolbar">

@@ -7,9 +7,14 @@ import StreakBadge from './StreakBadge.vue'
 import GlobalStreakDialog from './GlobalStreakDialog.vue'
 import { streakIcon } from './streakPresentation'
 import { useLocaleStore } from '@/stores/locale'
-import type { GlobalStreakSummary } from '@/types/api'
+import type { GlobalStreakLoader, GlobalStreakSummary } from '@/types/api'
 
-const props = defineProps<{ phone?: boolean; symbols?: number; globalStreak?: GlobalStreakSummary | null }>()
+const props = defineProps<{
+  phone?: boolean
+  symbols?: number
+  globalStreak?: GlobalStreakSummary | null
+  loadStreak?: GlobalStreakLoader
+}>()
 const streak = computed(() =>
   props.globalStreak?.enabled && props.globalStreak.status !== 'Off' ? props.globalStreak : null,
 )
@@ -49,7 +54,7 @@ watch(streak, value => { if (!value) showStreak.value = false })
         show-max
       />
     </button>
-    <GlobalStreakDialog v-if="streak && showStreak" :streak="streak" @close="showStreak = false" />
+    <GlobalStreakDialog v-if="streak && showStreak" :streak="streak" :load-streak="loadStreak" @close="showStreak = false" />
   </div>
 </template>
 

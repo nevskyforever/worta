@@ -7697,6 +7697,23 @@ _PERFUME_HELP = {
 }
 
 _STREAK_STATISTICS = {
+    'С учётом эффектов на момент открытия': (
+        'With effects active when you opened this window',
+        'Con los efectos activos al abrir esta ventana',
+        'Mit den beim Öffnen aktiven Effekten',
+        'Avec les effets actifs à l’ouverture de la fenêtre',
+        'Com os efeitos ativos ao abrir esta janela',
+    ),
+    'По текущим правилам начисления': (
+        'Under the current reward rules', 'Según las reglas actuales de recompensa',
+        'Nach den aktuellen Belohnungsregeln', 'Selon les règles de récompense actuelles',
+        'Pelas regras atuais de recompensa',
+    ),
+    'Не удалось обновить статистику стрика.': (
+        'Could not refresh streak statistics.', 'No se pudieron actualizar las estadísticas de la racha.',
+        'Die Streak-Statistik konnte nicht aktualisiert werden.', 'Impossible d’actualiser les statistiques de la série.',
+        'Não foi possível atualizar as estatísticas da sequência.',
+    ),
     'Предыдущие дни': ('Previous days', 'Días anteriores', 'Vorherige Tage', 'Jours précédents', 'Dias anteriores'),
     'Следующие дни': ('Next days', 'Días siguientes', 'Nächste Tage', 'Jours suivants', 'Próximos dias'),
     'Предварительный расчёт. Начисление зависит от синхронизации стрика.': (
@@ -8322,7 +8339,7 @@ _GAME_GUIDES = {
 <li>The global streak is extended if the daily goal is met in at least one active streak source.</li>
 <li>Statuses show whether the streak has started, was renewed today, is awaiting renewal, frozen, lost or completed along with the project.</li>
 <li>Select the global streak card above your projects or its icon in the sidebar to compare your current streak with your best. The chart shows your current streak in 14-day periods. Use the arrows to switch periods. Select a bar to see the date, streak length and any freeze.</li>
-<li>In game mode, you can preview the bonus for starting or extending your streak today. The preview disappears once you earn the bonus for this writing day.</li>
+<li>In game mode, each time you open the window, the forecast for starting or extending your streak includes active coin and experience effects. If the reward rules give a different amount, it appears separately. The forecast disappears once you earn the bonus for this writing day.</li>
 <li>A streak is shown as lost only on the writing day when the app records the loss. After that, you see “Not started yet” or the status of your new streak.</li>
 <li>Projects with a deadline show their streak on the project card. If the project has no deadline, stages with deadlines show their streaks on their cards and inside each stage.</li>
 <li>The Freeze item covers one missed day of a suitable local or global streak. Autofreeze uses the item automatically if the condition has not yet been met and freezing is allowed.</li>
@@ -8339,7 +8356,7 @@ _GAME_GUIDES = {
 <li>La racha global se extiende si se cumple el objetivo diario en al menos una fuente de racha activa.</li>
 <li>Los estados muestran si la racha comenzó, se renovó hoy, está pendiente de renovación, está congelada, perdida o completada junto con el proyecto.</li>
 <li>Pulsa la tarjeta de la racha global sobre tus proyectos o su icono en la barra lateral para comparar tu racha actual con la mejor. El gráfico muestra la racha actual en períodos de 14 días. Usa las flechas para cambiar de período. Pulsa una barra para ver la fecha, la duración de la racha y si hubo congelación.</li>
-<li>En el modo de juego puedes consultar la bonificación prevista por iniciar o prolongar la racha hoy. La previsión desaparece cuando recibes la bonificación de ese día de escritura.</li>
+<li>En el modo de juego, cada vez que abres la ventana, la previsión por iniciar o prolongar la racha incluye los efectos activos de monedas y experiencia. Si las reglas de recompensa dan otra cantidad, se muestra por separado. La previsión desaparece al recibir la bonificación de ese día de escritura.</li>
 <li>La racha solo se muestra como perdida el día de escritura en que la aplicación registra la pérdida. Después, verás que la racha aún no ha comenzado o el estado de la nueva racha.</li>
 <li>Si un proyecto tiene fecha límite, su tarjeta muestra la racha. Si no la tiene, las etapas con fecha límite muestran sus rachas en sus tarjetas y dentro de cada etapa.</li>
 <li>El elemento Congelar cubre un día perdido de una racha local o global adecuada. La congelación automática utiliza el elemento automáticamente si aún no se ha cumplido la condición y se permite la congelación.</li>
@@ -8356,7 +8373,7 @@ _GAME_GUIDES = {
 <li>Der globale Streak wird verlängert, wenn das Tagesziel in mindestens einer aktiven Streak-Quelle erreicht wird.</li>
 <li>Der Status zeigt an, ob der Streak begonnen hat, heute erneuert wurde, auf eine Erneuerung wartet, eingefroren ist, verloren gegangen ist oder zusammen mit dem Projekt abgeschlossen wurde.</li>
 <li>Wähle die Karte für den globalen Streak über der Projektliste oder das Symbol in der Seitenleiste aus, um deinen aktuellen Streak mit deinem Rekord zu vergleichen. Das Diagramm zeigt den aktuellen Streak in Abschnitten von 14 Tagen. Wechsle den Zeitraum mit den Pfeilen. Wähle eine Säule aus, um Datum, Länge und eingefrorene Tage zu sehen.</li>
-<li>Im Spielmodus siehst du den voraussichtlichen Bonus für den heutigen Start oder die Verlängerung. Sobald du den Bonus für diesen Schreibtag erhältst, verschwindet die Vorschau.</li>
+<li>Im Spielmodus berücksichtigt die Vorschau für den Start oder die Verlängerung deines Streaks bei jedem Öffnen die aktiven Effekte für Münzen und Erfahrung. Ergibt sich nach den Belohnungsregeln ein anderer Betrag, wird er separat angezeigt. Sobald du den Bonus für diesen Schreibtag erhältst, verschwindet die Vorschau.</li>
 <li>Ein Streak gilt nur an dem Schreibtag als verloren, an dem die App den Verlust erfasst. Danach siehst du den Status „Noch nicht begonnen“ oder den Status des neuen Streaks.</li>
 <li>Bei Projekten mit Frist steht der Streak auf der Projektkarte. Ohne Projektfrist siehst du die Streaks der Etappen mit Frist auf ihren Karten und in der jeweiligen Etappe.</li>
 <li>Der Freeze-Artikel deckt einen verpassten Tag eines geeigneten lokalen oder globalen Streaks ab. Autofreeze verwendet den Artikel automatisch, wenn die Bedingung noch nicht erfüllt ist und das Einfrieren erlaubt ist.</li>
@@ -8373,7 +8390,7 @@ _GAME_GUIDES = {
 <li>La série globale est prolongée si l'objectif quotidien est atteint dans au moins une source de série active.</li>
 <li>Les statuts indiquent si la série a commencé, a été renouvelée aujourd'hui, est en attente de renouvellement, gelée, perdue ou terminée avec le projet.</li>
 <li>Sélectionnez la carte de la série globale au-dessus des projets ou son icône dans la barre latérale pour comparer votre série actuelle à votre record. Le graphique présente la série en cours par périodes de 14 jours. Changez de période avec les flèches. Sélectionnez une barre pour voir la date, la durée et les jours gelés.</li>
-<li>En mode jeu, vous pouvez consulter le bonus prévu pour le début ou la prolongation de la série aujourd’hui. La prévision disparaît une fois le bonus de la journée d’écriture obtenu.</li>
+<li>En mode jeu, à chaque ouverture de la fenêtre, la prévision du bonus de début ou de prolongation de la série tient compte des effets actifs sur les pièces et l’expérience. Si les règles de récompense donnent un montant différent, il s’affiche séparément. La prévision disparaît une fois le bonus de la journée d’écriture obtenu.</li>
 <li>La série s’affiche comme perdue uniquement le jour d’écriture où l’application enregistre la perte. Ensuite, vous verrez que la série n’a pas encore commencé ou le statut de la nouvelle série.</li>
 <li>Si le projet a une échéance, sa carte affiche sa série. Sinon, les étapes avec une échéance affichent leurs séries sur leurs cartes et dans chaque étape.</li>
 <li>L'élément Gel couvre une journée manquée d'une série locale ou globale appropriée. Autofreeze utilise l'élément automatiquement si la condition n'est pas encore remplie et que le gel est autorisé.</li>
@@ -8390,7 +8407,7 @@ _GAME_GUIDES = {
 <li>A sequência global será estendida se a meta diária for atingida em pelo menos uma fonte de sequência ativa.</li>
 <li>Os status mostram se a sequência foi iniciada, foi renovada hoje, está aguardando renovação, congelada, perdida ou concluída junto com o projeto.</li>
 <li>Selecione o cartão da sequência global acima dos projetos ou o ícone na barra lateral para comparar a sequência atual com o recorde. O gráfico mostra a sequência atual em períodos de 14 dias. Use as setas para mudar de período. Selecione uma barra para ver a data, a duração e os dias congelados.</li>
-<li>No modo de jogo, você pode ver a previsão do bônus por iniciar ou prolongar a sequência hoje. A previsão desaparece após você receber o bônus do dia de escrita.</li>
+<li>No modo de jogo, cada vez que você abre a janela, a previsão do bônus por iniciar ou prolongar a sequência considera os efeitos ativos de moedas e experiência. Se as regras de recompensa resultarem em outro valor, ele aparece separadamente. A previsão desaparece após você receber o bônus do dia de escrita.</li>
 <li>A sequência só aparece como perdida no dia de escrita em que o aplicativo registra a perda. Depois, você verá que a sequência ainda não começou ou o status da nova sequência.</li>
 <li>Se o projeto tiver prazo, o cartão do projeto mostrará a sequência. Caso contrário, as etapas com prazo mostrarão as sequências nos cartões e dentro de cada etapa.</li>
 <li>O item Congelar cobre um dia perdido de uma sequência local ou global adequada. O Autofreeze usa o item automaticamente se a condição ainda não tiver sido atendida e o congelamento for permitido.</li>

@@ -1,31 +1,62 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { IonIcon } from '@ionic/vue'
 import { chevronBackOutline, chevronForwardOutline } from 'ionicons/icons'
 import { useLocaleStore } from '@/stores/locale'
-import type { GlobalStreakSummary } from '@/types/api'
+import type { GlobalStreakLoader, GlobalStreakSummary } from '@/types/api'
 import GameArt from '../game/GameArt.vue'
 import GameDetailDialog from '../game/GameDetailDialog.vue'
 import { streakIcon, streakStatusLabel } from './streakPresentation'
 
-const props = defineProps<{ streak: GlobalStreakSummary }>()
+const props = defineProps<{ streak: GlobalStreakSummary; loadStreak?: GlobalStreakLoader }>()
 const emit = defineEmits<{ close: [] }>()
 const locale = useLocaleStore()
 const t = locale.translate
+// The badge may predate an effect's activation or expiry. Never quote its
+// cached reward while the opening snapshot is loading or unavailable.
+const snapshot = shallowRef<GlobalStreakSummary>()
+const streak = computed(() => snapshot.value ?? props.streak)
+const loading = ref(!!props.loadStreak)
+const failed = ref(false)
+let request: AbortController | undefined
+async function refresh() {
+  if (!props.loadStreak) return
+  request?.abort()
+  const controller = new AbortController()
+  request = controller
+  snapshot.value = undefined
+  loading.value = true
+  failed.value = false
+  try {
+    const current = await props.loadStreak(controller.signal)
+    if (controller.signal.aborted) return
+    if (!current) failed.value = true
+    else if (!current.enabled || current.status === 'Off') emit('close')
+    else snapshot.value = current
+  } catch {
+    if (!controller.signal.aborted) failed.value = true
+  } finally {
+    if (!controller.signal.aborted) loading.value = false
+  }
+}
+onMounted(refresh)
+onBeforeUnmount(() => request?.abort())
+watch([() => props.streak.writing_day, () => props.streak.status, () => props.streak.length], refresh)
+
 const days = computed(() => new Intl.NumberFormat(locale.localeTag, {
   style: 'unit', unit: 'day', unitDisplay: 'long',
 }))
-const maximum = computed(() => Math.max(1, props.streak.length, props.streak.max_length))
+const maximum = computed(() => Math.max(1, streak.value.length, streak.value.max_length))
 const period = 14
 const page = ref(0)
 const selectedDay = ref<string>()
-watch([() => props.streak.history?.at(-1)?.day, () => props.streak.history?.length], () => {
+watch([() => streak.value.history?.at(-1)?.day, () => streak.value.history?.length], () => {
   page.value = 0
   selectedDay.value = undefined
 })
-const end = computed(() => (props.streak.history?.length ?? 0) - page.value * period)
+const end = computed(() => (streak.value.history?.length ?? 0) - page.value * period)
 const history = computed(() => {
-  const entries = props.streak.history ?? []
+  const entries = streak.value.history ?? []
   const offset = Math.max(0, end.value - period)
   return entries.slice(offset, end.value).map(({ day, frozen }, index) => {
     const length = offset + index + 1
@@ -34,7 +65,7 @@ const history = computed(() => {
   })
 })
 const selected = computed(() => history.value.find(item => item.day === selectedDay.value) ?? history.value.at(-1))
-const forecast = computed(() => props.streak.forecast)
+const forecast = computed(() => loading.value || failed.value ? null : streak.value.forecast)
 </script>
 
 <template>
@@ -88,15 +119,26 @@ const forecast = computed(() => props.streak.forecast)
       <p class="selection" aria-live="polite">{{ selected.label }}</p>
     </figure>
 
-    <section v-if="forecast" class="forecast">
+    <p v-if="loading" role="status" class="hint">{{ t('Загрузка…') }}</p>
+    <p v-else-if="failed" role="alert" class="hint">
+      {{ t('Не удалось обновить статистику стрика.') }}
+      <button type="button" class="retry" @click="refresh">{{ t('Повторить') }}</button>
+    </p>
+    <section v-else-if="forecast" class="forecast" aria-live="polite">
       <h3>{{ forecast.kind === 'start' ? t('Бонус за старт сегодня') : t('Бонус за продление сегодня') }}</h3>
+      <p class="hint">{{ t('С учётом эффектов на момент открытия') }}</p>
       <div class="rewards">
         <span><GameArt icon="coins" compact />{{ t('Монеты') }} <strong>+{{ locale.formatNumber(forecast.coins) }}</strong></span>
-        <span v-if="forecast.experience > 0"><GameArt icon="level" compact />{{ t('Опыт') }} <strong>+{{ locale.formatNumber(forecast.experience) }}</strong></span>
+        <span v-if="forecast.kind === 'extend' || forecast.experience > 0"><GameArt icon="level" compact />{{ t('Опыт') }} <strong>+{{ locale.formatNumber(forecast.experience) }}</strong></span>
+      </div>
+      <div v-if="forecast.payout" class="payout">
+        <span>{{ t('По текущим правилам начисления') }}</span>
+        <span>{{ t('Монеты') }} +{{ locale.formatNumber(forecast.payout.coins) }}</span>
+        <span v-if="forecast.kind === 'extend' || forecast.payout.experience > 0">{{ t('Опыт') }} +{{ locale.formatNumber(forecast.payout.experience) }}</span>
       </div>
       <p v-if="forecast.pending" class="hint">{{ t('Предварительный расчёт. Начисление зависит от синхронизации стрика.') }}</p>
     </section>
-    <p v-if="forecast || streak.status === 'No' || streak.status === 'Active'" class="hint">
+    <p v-if="!loading && !failed && (forecast || streak.status === 'No' || streak.status === 'Active')" class="hint">
       {{ t('Выполните дневную цель хотя бы в одном проекте или этапе с включённым стриком.') }}
     </p>
   </GameDetailDialog>
@@ -174,4 +216,16 @@ const forecast = computed(() => props.streak.forecast)
 .rewards span { gap: .35rem; font-size: .9rem; }
 .rewards strong { font-size: 1.05rem; }
 .hint { margin: .85rem 0 0; line-height: 1.45; }
+.forecast h3 + .hint { margin-top: .3rem; }
+.payout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem .75rem;
+  margin-top: .75rem;
+  padding-top: .65rem;
+  border-top: 1px solid var(--nf-color-border);
+  font-size: .85rem;
+}
+.payout > :first-child { flex-basis: 100%; color: var(--nf-color-text-muted); }
+.retry { color: var(--nf-color-accent); padding: .5rem; background: transparent; border: 0; cursor: pointer; }
 </style>

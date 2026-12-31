@@ -178,6 +178,7 @@ export const projectsApi = {
     if (desktopRuntime()) {
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
       const settings = await settingsApi.get(signal)
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
       if (settings.values.global_streak !== true) {
         return { enabled: false, status: 'Off', length: 0, max_length: 0 }
       }

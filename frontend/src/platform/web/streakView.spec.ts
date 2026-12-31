@@ -125,3 +125,104 @@ it('quotes a pending restart after a gap without confirming a loss, paying or co
   game.state.global_streak.last_reward_day = '2027-01-02'
   expect(globalStreakView(game, '2027-01-02', true, true).forecast).toBeNull()
 })
+
+it('matches Desktop for skills, permanent stacks, writing-only perfumes and potion expiry', () => {
+  const game = gameProfile()
+  const account = game.state
+  account.global_streak.history.push({ day: '2026-10-04', frozen: false })
+  account.level = 3
+  account.skills = { profitability: 2, productivity: 4, endurance: 0 }
+  account.writing_bonus = '0.250000'
+  account.inspiration = '100.000000'
+  account.experience_coefficient = '2.000000'
+  account.legacy = { coefficients: ['1.000000', '2.000000', '0.000000'], buffs: [], completed: {}, receipts: {}, savings: null }
+  account.inventory = [
+    { category: 'Предметы', item_id: 'Литературный раб', count: 2 },
+    { category: 'Награды', item_id: '⭐️ Банковский жетон', count: 2 },
+    { category: 'Парфюм', item_id: 'Paper Dove', count: 1 },
+  ]
+  account.item_effects = { draws: [], potions: [
+    ['Часовое зелье доходности', '2026-10-05T12:00:00Z'],
+    ['Часовое зелье познания', '2026-10-05T12:00:00Z'],
+  ] }
+  const before = structuredClone(game)
+  const quote = (time: string) => globalStreakView(game, '2026-10-05', true, true, new Date('2026-10-05T' + time + 'Z')).forecast
+  const common = { kind: 'extend', length: 2, payout: { coins: 26, experience: 4000 } }
+  expect(quote('11:59:59')).toEqual({ ...common, coins: 57.2, experience: 5000 })
+  expect(quote('12:00:00')).toEqual({ ...common, coins: 70.2, experience: 7000 })
+  expect(quote('12:30:00')).toEqual({ ...common, coins: 70.2, experience: 7000 })
+  expect(quote('13:00:00')).toEqual({ ...common, coins: 57.2, experience: 5000 })
+  expect(game).toEqual(before)
+})
+
+it('rounds a rebuilt coefficient to 0.05 after skills alone or expiry, retaining custom scalars', () => {
+  const game = gameProfile()
+  const account = game.state
+  account.global_streak.history.push({ day: '2026-10-04', frozen: false })
+  account.level = 2
+  account.skills.productivity = 1
+  account.coin_coefficient = '1.125000'
+  const opened = new Date('2026-10-05T13:00:00Z')
+  const quote = () => globalStreakView(game, '2026-10-05', true, true, opened).forecast
+  const expected = { kind: 'extend', length: 2, coins: 25.9, experience: 2800, payout: { coins: 25.9, experience: 2000 } }
+  expect(quote()).toEqual(expected)
+  account.skills.productivity = 0
+  account.legacy = {
+    coefficients: ['1.000000', '1.375000', '0.000000'], completed: {}, receipts: {}, savings: null, buffs: [],
+  }
+  account.item_effects = { draws: [], potions: [['Часовое зелье познания', '2026-10-05T12:00:00Z']] }
+  expect(quote()).toEqual(expected)
+})
+
+it('reconstructs a legacy coefficient once and drops expired effects from the quote only', () => {
+  const game = gameProfile()
+  const account = game.state
+  account.coin_coefficient = '12.000000'
+  account.legacy = {
+    coefficients: ['1.000000', '1.000000', '0.000000'], completed: {}, receipts: {}, savings: null,
+    buffs: [['🧪⚡️ Супербустер прибыли', '2026-10-05T12:00:00', '2026-10-05T13:00:00', '10.000000', 60, '']],
+  }
+  account.inventory = [{ category: 'Парфюм', item_id: 'Marocco&Bejuin', count: 1 }]
+  const quote = (hour: number) => globalStreakView(game, '2026-10-05', true, true, new Date(2026, 9, 5, hour)).forecast
+  expect(quote(12)).toEqual({ kind: 'start', length: 1, coins: 600, experience: 0 })
+  expect(quote(13)).toEqual({ kind: 'start', length: 1, coins: 100, experience: 0, payout: { coins: 600, experience: 0 } })
+  // Without a separate base the custom coefficient may already include the item.
+  delete account.legacy
+  expect(quote(13)).toEqual({ kind: 'start', length: 1, coins: 600, experience: 0 })
+})
+
+it('keeps a pending restart distinct from payout differences and ignores writing bonuses', () => {
+  const game = gameProfile()
+  game.state.global_streak.history.push({ day: '2026-10-03', frozen: false })
+  game.state.writing_bonus = '0.250000'
+  game.state.inspiration = '100.000000'
+  game.state.inventory = [{ category: 'Парфюм', item_id: 'Lavender Margins', count: 1 }]
+  game.state.item_effects = { draws: [], potions: [['Часовое зелье доходности', '2026-10-05T12:00:00Z']] }
+  const opened = new Date('2026-10-05T12:30:00Z')
+  expect(globalStreakView(game, '2026-10-05', true, true, opened).forecast).toEqual({
+    kind: 'start', length: 1, pending: true, coins: 75, experience: 0, payout: { coins: 50, experience: 0 },
+  })
+})
+
+it('applies the complete manuscript path set to starts and extensions before reward rounding', () => {
+  const game = gameProfile()
+  const account = game.state
+  const quote = () => globalStreakView(game, '2026-10-05', true, true).forecast
+  account.cabinet = { journeys: [], relics: [
+    'chapter_shelf', 'triple_map', 'finished_shelf', // Inspiration has no effect on a streak.
+    'ink_candle', 'plot_map', 'turning_quill', 'final_lamp',
+  ] }
+  expect(quote()).toEqual({ kind: 'start', length: 1, coins: 50, experience: 0 })
+  account.cabinet.relics.push('first_binding')
+  expect(quote()).toEqual({ kind: 'start', length: 1, coins: 51.5, experience: 0, payout: { coins: 50, experience: 0 } })
+  account.global_streak.history.push({ day: '2026-10-04', frozen: false })
+  expect(quote()).toEqual({ kind: 'extend', length: 2, coins: 20.6, experience: 2060, payout: { coins: 20, experience: 2000 } })
+  account.level = 2
+  account.coin_coefficient = '1.050000'
+  account.experience_coefficient = '1.000049'
+  // 23 × 1.05 × 1.03 = 24.8745. Rounding either the original reward or
+  // the boosted XP coefficient before the final step changes these values.
+  expect(quote()).toEqual({
+    kind: 'extend', length: 2, coins: 24.9, experience: 2060.2, payout: { coins: 24.2, experience: 2000.1 },
+  })
+})

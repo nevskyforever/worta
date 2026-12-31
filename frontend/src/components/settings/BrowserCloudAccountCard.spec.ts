@@ -10,6 +10,8 @@ import { storageCopy } from '@/content/cloudStorage'
 import { CryptoError } from '@/crypto'
 import { BrowserCloudAccountSession } from '@/platform/web/cloudAccountSession'
 import { BrowserCloudReadError } from '@/platform/web/cloudRead'
+import { createGameProfile } from '@/platform/web/onlineGame'
+import WorkspaceSummaries from '@/components/projects/WorkspaceSummaries.vue'
 
 const fixture = vi.hoisted(() => ({
   status: 'logged_out' as 'logged_out' | 'legal_required' | 'authenticated' | 'unlocked' | 'locked',
@@ -460,6 +462,54 @@ it('refreshes all tiles with one live read, never with a cached retry, and inspe
   } finally { view.unmount() }
 
 })
+it.each([false, true])('reads a fresh account and quotes effects at dialog opening, empty catalog = %s', async empty => {
+  const { header, action } = createGameProfile(crypto.randomUUID(), crypto.randomUUID())
+  if (action.kind !== 'genesis') throw new Error('missing genesis')
+  const game = { head: header, state: action.base }
+  const tile = { projectId: empty ? null : 'one', metadata: { name: 'Before', unit: 'symbols', status: 'активен', goal: 100 }, game }
+  const read = vi.fn().mockResolvedValue(tile)
+  const preferences = vi.fn().mockResolvedValue({ values: { start_day_time: '03:00:00', game_mode: true } })
+  const session = {
+    status: 'unlocked', cloudSyncMode: async () => 3, projectPauses: async () => [],
+    listCloudProjects: async () => ({
+      cloud_project_ids: empty ? [] : ['one'], cloud_project_count: empty ? 0 : 1, max_cloud_projects: 8,
+    }),
+    preferences, readCloudProject: empty ? vi.fn() : read, readEmptyCatalog: empty ? read : vi.fn(),
+  } as unknown as BrowserCloudAccountSession
+  const view = mount(BrowserCloudAccountCard, {
+    props: { session, workspacePage: true, section: 'project' }, global: { plugins: [createPinia()] },
+  })
+  try {
+    await flushPromises()
+    const load = view.vm.loadStreak
+    expect(view.getComponent(WorkspaceSummaries).props('loadStreak')).toBe(load)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const opened = new Date(2026, 9, 5, 2, 59, 59)
+    vi.setSystemTime(opened)
+    const start = new Date(opened.getTime() - 3_599_000).toISOString()
+    const state = { ...game.state, item_effects: { potions: [['Часовое зелье доходности', start]], draws: [] } }
+    read.mockClear().mockResolvedValue({ ...tile, game: { ...game, state }, metadata: { ...tile.metadata, name: 'After' } })
+    const signal = new AbortController().signal
+    const first = load(signal)
+    vi.setSystemTime(new Date(2026, 9, 5, 3))
+    await expect(first).resolves.toMatchObject({ writing_day: '2026-10-04', forecast: { coins: 75, payout: { coins: 50 } } })
+    if (empty) expect(read).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal))
+    else {
+      expect(read).toHaveBeenCalledExactlyOnceWith('one', expect.any(AbortSignal), 'recovery')
+      expect(view.vm.accountProjects?.[0]?.name).toBe('Before')
+    }
+    await expect(load(signal)).resolves.toMatchObject({ writing_day: '2026-10-05', forecast: { coins: 50 } })
+    preferences.mockResolvedValueOnce({ values: { game_mode: false } })
+    await expect(load(signal)).resolves.toMatchObject({ forecast: null })
+    read.mockRejectedValueOnce(new BrowserCloudReadError('invalid_encrypted_history'))
+    await expect(load(signal)).rejects.toBeInstanceOf(BrowserCloudReadError)
+    const cancelled = new AbortController()
+    const pending = load(cancelled.signal)
+    cancelled.abort()
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+  } finally { vi.useRealTimers(); view.unmount() }
+})
+
 it('keeps one manual Web progress notice until the existing server read finishes, including an empty catalog', async () => {
   const { BrowserCloudAccountSession } = await import('@/platform/web/cloudAccountSession')
   const pinia = createPinia()

@@ -1,7 +1,7 @@
 import { GAME_LIMITS, streakLossAfter, type AccountGameEvent, type StreakBase } from '@/cloud/gameCodec'
-import { streakReward } from '@/cloud/gameProjectTransition'
 import type { GlobalStreakSummary } from '@/types/api'
 import type { OnlineGame } from './onlineGame'
+import { streakAmounts } from './streakEffects'
 
 const DAY = 86_400_000
 
@@ -65,7 +65,7 @@ export function streakView(base: StreakBase, day?: string) {
   return { length, status, max_length: base.maximum }
 }
 
-function rewardForecast(game: OnlineGame, day: string): GlobalStreakSummary['forecast'] {
+function rewardForecast(game: OnlineGame, day: string, opened: Date): GlobalStreakSummary['forecast'] {
   // Only protocol history can determine a payout. The restored display prefix
   // must never increase a reward. A gap requires its own confirmed transition.
   const streak = game.state.global_streak
@@ -78,9 +78,8 @@ function rewardForecast(game: OnlineGame, day: string): GlobalStreakSummary['for
   const length = pending ? 1 : streak.history.length + 1
   if (length > GAME_LIMITS.days) return null
   try {
-    const reward = streakReward(game.state, length)
-    return { kind: length === 1 ? 'start' : 'extend', length, coins: Number(reward.coins),
-      experience: Number(reward.experience), ...(pending ? { pending: true } : {}) }
+    const amounts = streakAmounts(game.state, length, opened)
+    return { kind: length === 1 ? 'start' : 'extend', length, ...amounts, ...(pending ? { pending: true } : {}) }
   } catch (error) {
     // A valid coefficient can produce a reward above the protocol limit.
     if (error instanceof Error && error.message === 'game_invalid_rule') return null
@@ -88,7 +87,7 @@ function rewardForecast(game: OnlineGame, day: string): GlobalStreakSummary['for
   }
 }
 
-export function globalStreakView(game: OnlineGame, day: string, enabled: boolean, gameMode: boolean): GlobalStreakSummary {
+export function globalStreakView(game: OnlineGame, day: string, enabled: boolean, gameMode: boolean, opened = new Date()): GlobalStreakSummary {
   const streak = game.displayStreak ?? game.state.global_streak
   if (!enabled) return { enabled: false, status: 'Off', length: 0, max_length: streak.maximum }
   const view = streakView(streak, day)
@@ -97,7 +96,7 @@ export function globalStreakView(game: OnlineGame, day: string, enabled: boolean
     ...view,
     writing_day: day,
     history: view.length ? streak.history.map(({ day, frozen }) => ({ day, frozen })) : [],
-    forecast: gameMode ? rewardForecast(game, day) : null,
+    forecast: gameMode ? rewardForecast(game, day, opened) : null,
   }
 }
 

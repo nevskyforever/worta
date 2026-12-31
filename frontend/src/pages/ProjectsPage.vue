@@ -689,7 +689,7 @@ onBeforeUnmount(() => {
           @sync="synchronizeAll()" @create="openCreateDialog" @folder="openCreateFolderDialog" />
 
         <WorkspaceSummaries :symbols="showTodaySummary ? todaySummary?.symbols : undefined"
-          :global-streak="streaksEnabled ? globalStreak : null" />
+          :global-streak="streaksEnabled ? globalStreak : null" :load-streak="projectsApi.globalStreak" />
 
         <ProjectToolbar v-model:search="search" v-model:status="status" v-model:sort="sort" />
 

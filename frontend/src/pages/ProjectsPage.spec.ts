@@ -108,6 +108,14 @@ describe('ProjectsPage streak summaries', () => {
     expect(wrapper.get('.workspace-summary--streak').text()).toContain('4 дн.')
     expect(wrapper.get('.workspace-summary--streak').text()).toContain('Максимум: 9')
     expect(wrapper.get('.project-card__streak').attributes('aria-label')).toContain('2 дн.')
+    vi.mocked(projectsApi.globalStreak).mockResolvedValueOnce({
+      enabled: true, status: 'Active', length: 4, max_length: 9,
+      forecast: { kind: 'extend', length: 5, coins: 125, experience: 7500 },
+    })
+    await wrapper.get('.workspace-summary--streak').trigger('click')
+    await flushPromises()
+    expect(projectsApi.globalStreak).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('dialog .rewards').text()).toContain('+125')
     wrapper.unmount()
   })
 

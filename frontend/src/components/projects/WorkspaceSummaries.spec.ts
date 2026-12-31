@@ -1,7 +1,8 @@
 import { createPinia } from 'pinia'
-import { mount } from '@vue/test-utils'
-import { expect, it } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { expect, it, vi } from 'vitest'
 import { useLocaleStore } from '@/stores/locale'
+import type { GlobalStreakLoader, GlobalStreakSummary } from '@/types/api'
 import GameArt from '../game/GameArt.vue'
 import WorkspaceSummaries from './WorkspaceSummaries.vue'
 
@@ -98,5 +99,52 @@ it.each([false, true])('opens streak statistics and updates the forecast in plac
   await view.setProps({ globalStreak: null })
   await view.setProps({ globalStreak: start })
   expect(view.find('dialog').exists()).toBe(false)
+  view.unmount()
+})
+
+it('uses a fresh snapshot on each opening and never shows an old reward when loading fails', async () => {
+  const pinia = createPinia()
+  useLocaleStore(pinia).language = 'ru'
+  const globalStreak: GlobalStreakSummary = {
+    enabled: true, status: 'Active', length: 1, max_length: 12,
+    forecast: { kind: 'extend', length: 2, coins: 999, experience: 999 },
+  }
+  let resolveFirst!: (value: GlobalStreakSummary) => void
+  const loadStreak = vi.fn<GlobalStreakLoader>()
+    .mockImplementationOnce(() => new Promise(resolve => { resolveFirst = resolve }))
+    .mockRejectedValueOnce(new Error('unavailable'))
+    .mockResolvedValueOnce({
+      ...globalStreak, forecast: { kind: 'extend', length: 2, coins: 70.2, experience: 7000,
+        payout: { coins: 26, experience: 4000 } },
+    })
+    .mockResolvedValueOnce({
+      ...globalStreak, forecast: { kind: 'extend', length: 2, coins: 57.2, experience: 5000 },
+    })
+  const view = mount(WorkspaceSummaries, {
+    props: { globalStreak, loadStreak },
+    global: { plugins: [pinia], stubs: { IonIcon: true } },
+  })
+  expect(loadStreak).not.toHaveBeenCalled()
+  const open = () => view.get('.workspace-summary--streak').trigger('click')
+  await open()
+  expect(view.find('.forecast').exists()).toBe(false)
+  await view.get('dialog').trigger('cancel')
+  expect(loadStreak.mock.calls[0]![0].aborted).toBe(true)
+  await open()
+  await flushPromises()
+  expect(view.get('dialog [role="alert"]').text()).toContain('Не удалось обновить статистику стрика.')
+  expect(view.find('.forecast').exists()).toBe(false)
+  await view.get('.retry').trigger('click')
+  await flushPromises()
+  resolveFirst(globalStreak)
+  await flushPromises()
+  expect(view.get('.rewards').text()).toContain('+70,2')
+  expect(view.get('.payout').text()).toContain('+26')
+  expect(view.get('dialog').text()).not.toContain('999')
+  await view.get('dialog').trigger('cancel')
+  await open()
+  await flushPromises()
+  expect(view.get('.rewards').text()).toContain('+57,2')
+  expect(view.find('.payout').exists()).toBe(false)
   view.unmount()
 })

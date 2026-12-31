@@ -45,7 +45,7 @@ import {
   useThemeStore,
   type ThemePreference,
 } from '@/stores/theme'
-import type { GlobalStreakSummary, SupportedLanguage } from '@/types/api'
+import type { GlobalStreakLoader, GlobalStreakSummary, SupportedLanguage } from '@/types/api'
 import type { GameState } from '@/types/game'
 
 const GlobalSearch = defineAsyncComponent(() => import('@/search/GlobalSearch.vue'))
@@ -60,6 +60,7 @@ const props = defineProps<{
   projectResource?: boolean
   projectOpen?: boolean
   cloudStreak?: GlobalStreakSummary | null
+  loadCloudStreak?: GlobalStreakLoader
 }>()
 const emit = defineEmits<{ cloudNavigate: [home: string]; newProject: [] }>()
 const { online } = useNetworkStatus()
@@ -635,7 +636,8 @@ watchEffect(() => {
     <QuickNoteCapture v-if="quickNotes && quickNoteOpen" :repository="quickNotes" @close="quickNoteOpen = false" />
     <GlobalSearch v-if="canSearch && searchOpen" :load="loadSearch" :open-result="openResult"
       :loading="searchLoading" :offline="cloudWorkspace && !online" @close="searchOpen = false" />
-    <GlobalStreakDialog v-if="sidebarStreak && showStreak" :streak="sidebarStreak" @close="showStreak = false" />
+    <GlobalStreakDialog v-if="sidebarStreak && showStreak" :streak="sidebarStreak"
+      :load-streak="cloudWorkspace ? loadCloudStreak : projectsApi.globalStreak" @close="showStreak = false" />
     <DeveloperModeDialog
       v-if="!cloudWorkspace"
       :open="developerDialogOpen"
