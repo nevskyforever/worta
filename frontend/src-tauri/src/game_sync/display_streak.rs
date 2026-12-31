@@ -338,6 +338,25 @@ impl FreezeHistory {
         }))
     }
 
+    pub(super) fn recovered_series(
+        db: &Connection,
+        account: &str,
+        project: &str,
+        stage: Option<&str>,
+        head: &str,
+    ) -> Result<Option<Value>> {
+        // The account projection may still be waiting for this same import.
+        // Include proved planned days and freezes, never an unsealed draft.
+        let history = match tips(db, account, "account")?.as_slice() {
+            [] => Self::default(),
+            [tip] => Self::at(db, account, tip, false)?,
+            _ => return Ok(None),
+        };
+        Ok(Some(
+            history.series(db, account, project, stage, head, false)?.0,
+        ))
+    }
+
     fn series(
         &self,
         db: &Connection,

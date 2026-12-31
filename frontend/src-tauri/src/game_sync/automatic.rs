@@ -57,6 +57,9 @@ fn queue_latest(
         return Ok(None);
     }
     let merge = key == "account" && heads.len() > 1;
+    let compare_series = key != "account"
+        && heads.len() > 1
+        && crate::game_control::current_local(db, a, key)?.is_null();
     let mut ranked = Vec::new();
     for tip in &heads {
         let order = action_order(db, scope, key, tip)?;
@@ -68,11 +71,51 @@ fn queue_latest(
             // A later writing action cannot unclaim a completed project.
             key != "account" && state["completion_claimed"] == true
         };
-        ranked.push(((completed, order), tip));
+        let day = if compare_series {
+            let e = event(db, a, tip)?;
+            let h = &e["header"];
+            let Some(series) = FreezeHistory::recovered_series(
+                db,
+                a,
+                text(h, "project_id")?,
+                h["stage_id"].as_str(),
+                tip,
+            )?
+            else {
+                return Ok(None);
+            };
+            series_choice::latest_day(&series)
+        } else {
+            None
+        };
+        ranked.push(((completed, day, order), tip));
     }
     let (_, selected) = ranked.into_iter().max().ok_or("game_parent_unknown")?;
     let prior = event(db, a, selected)?;
     let matches = local_matches(db, a, &prior, current)?;
+    if !matches && !local_marker {
+        match recovery::choose(db, a, key, selected, current)? {
+            // Merge all authenticated branches first. If the local loss is
+            // still outstanding after echo, it will have one verified parent.
+            Some(_) if merge => {}
+            Some(recovery::Choice::Adopt(snapshot)) => {
+                for other in heads.iter().filter(|id| *id != selected) {
+                    if !matches!(recovery::choose(db,a,key,other,current)?,Some(recovery::Choice::Adopt(value)) if value==snapshot)
+                    {
+                        return Ok(None);
+                    }
+                }
+                recovery::queue_adoption(db, scope, &prior, &heads, &snapshot, now)?;
+                return Ok(Some(0));
+            }
+            Some(recovery::Choice::Loss(snapshot)) => {
+                recovery::queue_loss(db, scope, &heads, &snapshot, now)?;
+                return Ok(Some(0));
+            }
+            Some(recovery::Choice::Remote) => {} // Normal full-tip resolution below.
+            None => return Ok(None),
+        }
+    }
     let local_edits = if local_marker && !matches {
         let Some(LocalEvidence::PortableAction(at, changes)) =
             verified_local_evidence(db, a, current)?
@@ -81,7 +124,7 @@ fn queue_latest(
         };
         Some((at, changes))
     } else {
-        if !matches || (local_marker && !verified_local_equivalent(db, a, current)?) {
+        if local_marker && !verified_local_equivalent(db, a, current)? {
             return Ok(None);
         }
         None
@@ -164,7 +207,7 @@ pub fn reconcile_latest(
         "SELECT DISTINCT m.owner_key,b.code='game_unsupported_local_mutation'
          FROM cloud_game_migrations m LEFT JOIN cloud_game_blockers b
            ON b.account_id=m.account_id AND b.owner_key=m.owner_key AND b.event_id=''
-         WHERE m.account_id=?1 AND (m.lifecycle='conflict'
+         WHERE m.account_id=?1 AND m.owner_key>?2 AND (m.lifecycle='conflict'
             OR (m.lifecycle='blocked' AND m.blocker='game_unsupported_local_mutation'
                 AND EXISTS (SELECT 1 FROM cloud_game_blockers x WHERE x.account_id=?1
                     AND x.owner_key=m.owner_key AND x.code='game_noncommutative_conflict'))
@@ -178,22 +221,32 @@ pub fn reconcile_latest(
              AND other.owner_key=m.owner_key AND other.code!='game_noncommutative_conflict'
              AND NOT (m.owner_key='account' AND other.event_id='' AND other.code='game_unsupported_local_mutation'))
          ORDER BY m.owner_key LIMIT 8").map_err(sql)?;
-    let owners = q
-        .query_map([a], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, Option<bool>>(1)?.unwrap_or(false),
-            ))
-        })
-        .map_err(sql)?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(sql)?;
-    drop(q);
+    // An ambiguous first page must not prevent a later, independent decision.
+    // Still freeze only one decision against the common save per transaction.
     let mut result = Reconciliation::default();
-    if !owners.is_empty() {
-        let (_, current) = local_source(&tx)?;
+    let mut after = String::new();
+    let mut saved = None;
+    'pages: loop {
+        let owners = q
+            .query_map(params![a, after], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<bool>>(1)?.unwrap_or(false),
+                ))
+            })
+            .map_err(sql)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(sql)?;
+        let Some((last, _)) = owners.last() else {
+            break;
+        };
+        after.clone_from(last);
+        if saved.is_none() {
+            saved = Some(local_source(&tx)?.1);
+        }
+        let current = saved.as_ref().ok_or("game_storage_error")?;
         for (key, marker) in owners {
-            match queue_latest(&tx, scope, &key, marker, now, &current) {
+            match queue_latest(&tx, scope, &key, marker, now, current) {
                 Ok(Some(archived)) => {
                     // A decision freezes the complete local save. Applying its echo
                     // can change the local evidence needed by another owner.
@@ -201,7 +254,7 @@ pub fn reconcile_latest(
                         queued: 1,
                         archived,
                     };
-                    break;
+                    break 'pages;
                 }
                 // The original tips and diagnostic blocker remain durable.
                 // Keep processing independent owners in this same cycle.
@@ -211,6 +264,7 @@ pub fn reconcile_latest(
             }
         }
     }
+    drop(q);
     tx.commit().map_err(sql)?;
     Ok(result)
 }

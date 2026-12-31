@@ -12,6 +12,8 @@ mod automatic;
 mod display_streak;
 pub(crate) use display_streak::{display_global_streak, validate_calendar_day, FreezeHistory};
 mod merge;
+mod recovery;
+mod series_choice;
 pub use automatic::reconcile_latest;
 type Result<T> = std::result::Result<T, String>;
 pub const MAX_ANCESTRY: usize = 65536;
@@ -1402,7 +1404,7 @@ fn verify_snapshot(db: &Connection, account: &str, tip: &str, value: &Value) -> 
 /// Iterative reconstruction verifies every parent owner and max-parent revision.
 /// Cached snapshots are evidence/read optimization only, never reconstruction authority.
 pub fn rebuild_chain(db: &Connection, account: &str, key: &str, id: &str) -> Result<Value> {
-    rebuild_verified(db, account, key, id, None).map(|(value, _)| value)
+    rebuild_verified(db, account, key, id, None, None).map(|(value, _)| value)
 }
 
 fn rebuild_verified(
@@ -1411,6 +1413,7 @@ fn rebuild_verified(
     key: &str,
     id: &str,
     candidate: Option<&mut Value>,
+    mut trail: Option<&mut recovery::AccountTrail<'_>>,
 ) -> Result<(Value, usize)> {
     let verify_tips = candidate.is_some();
     let mut events = HashMap::new();
@@ -1451,6 +1454,9 @@ fn rebuild_verified(
             merge::prefer_existing_profile(proposal, &events)?;
             events.insert(id.to_owned(), proposal.clone());
         }
+    }
+    if let Some(trace) = trail.as_deref_mut() {
+        trace.select(db, account, &events, id)?;
     }
     let mut order: Vec<_> = events.values().collect();
     order.sort_by_key(|e| e["header"]["revision"].as_u64());
@@ -1534,6 +1540,9 @@ fn rebuild_verified(
         } else {
             transition_with_source(e, &parents, source.as_ref())?
         };
+        if let Some(trace) = trail.as_deref_mut() {
+            trace.observe(e, &state)?;
+        }
         if plan.needed(event_id) {
             plan.record(event_id, &parents, &state, source)?;
         }
@@ -1854,6 +1863,7 @@ struct ApplyPlan {
     tips: Vec<String>,
     payload: Option<String>,
     reuse_local: bool,
+    recovered_decision: bool,
     recheck_local_reward: bool,
 }
 fn retain_blocker(db: &Connection, a: &str, key: &str, id: &str, code: &str) -> Result<()> {
@@ -2427,17 +2437,23 @@ pub fn apply(
         let recheck_local_reward = !project && own && explicit && !descended
             && next.len()==1 && next[0]==id
             && local_reward_decision(tx,a,&e,&current)?;
+        // A recovered save has no previous projection. Require the exact frozen
+        // local save, unchanged parents and the same dated decision on echo.
+        let recovered_decision = own && explicit && current_head.is_none()
+            && matches!(e["action"]["kind"].as_str(),Some("adopt_local"|"merge"|"global_streak"))
+            && next.len()==1 && next[0]==id
+            && recovery::confirms(tx,a,&key,&e,&current,&snapshot)?;
         let stale_decision = decision.is_some()
-            && (!explicit || (e["action"]["kind"]=="adopt_local"
-                || e["action"]["kind"]=="merge" && !matching) && !recheck_local_reward);
+            && (!explicit || (matches!(e["action"]["kind"].as_str(),Some("adopt_local"|"global_streak"))
+                || e["action"]["kind"]=="merge" && !matching) && !recheck_local_reward && !recovered_decision);
         let conflict=next.len()>1||!matching&&!explicit||stale_decision;
-        let reuse_local = recovering && matching && !conflict;
+        let reuse_local = (recovering && matching || recovered_decision && project) && !conflict;
         if !matching&&!explicit {
             tx.execute("INSERT OR IGNORE INTO cloud_game_candidates VALUES(?1,?2,?3,?4,NULL,?5)",params![id,a,key,canonical(&current),text(h,"updated_at")?])?;
         }
         let payload=if !conflict&&!descended&&!reuse_local {
             let mut value=if project {crate::game_projection::materialize_project(&current,text(h,"project_id")?,h["stage_id"].as_str(),&snapshot)?} else {crate::game_projection::materialize_account(&current,&snapshot)?};
-            if e["version"]==2 && e["action"]["kind"]=="global_streak" {
+            if e["version"]==2 && e["action"]["kind"]=="global_streak" && !recovered_decision {
                 value["gamer"]["last_health_recovery_at"]=json!({"__type__":"datetime","value":h["updated_at"]});
                 crate::game::append_loss_notifications(&current,&mut value,id,text(h,"updated_at")?)?;
             } else if e["action"]["kind"] == "merge" {
@@ -2448,7 +2464,7 @@ pub fn apply(
         if own&&!matching&&!explicit{retain_blocker(tx,a,&key,id,"game_legacy_local_conflict")?;}
         let auth=payload.as_ref().map(|payload|crate::sqlite::OwnedRemoteApplyAuthorization{event_id:id.into(),account_id:a.clone(),project_id:h["project_id"].as_str().unwrap_or("account").into(),entity_id:"game_state".into(),operation:"upsert".into(),payload_json:Some(payload.clone()),prior_payload_json:raw}).into_iter().collect();
         let outcome=if conflict{"conflict_preserved"}else{"applied"}.to_string();
-        Ok((auth,(outcome.clone(),Some(ApplyPlan{sequence,outcome,snapshot,tips:next,payload,reuse_local,recheck_local_reward}))))
+        Ok((auth,(outcome.clone(),Some(ApplyPlan{sequence,outcome,snapshot,tips:next,payload,reuse_local,recovered_decision,recheck_local_reward}))))
     },|tx,(result,plan)|->std::result::Result<String,ApplyError>{
         let Some(plan)=plan else{return Ok(result)};
         if e["action"]["kind"]=="reward"{reward_identity(tx,a,&e)?;}
@@ -2472,7 +2488,8 @@ pub fn apply(
         // A pre-decryption failure has no authenticated owner yet. Exact inbox
         // authentication above now proves the event, including that earlier row.
         tx.execute("DELETE FROM cloud_game_blockers WHERE account_id=?1 AND event_id=?2",params![a,id])?;
-        if plan.outcome=="applied" && matches!(e["action"]["kind"].as_str(),Some("resolution"|"merge"|"adopt_local")) {
+        if plan.outcome=="applied" && (plan.recovered_decision
+            || matches!(e["action"]["kind"].as_str(),Some("resolution"|"merge"|"adopt_local"))) {
             // The authenticated resolution now proves the migration. Keep the
             // original candidate, conflict and receipt as immutable evidence.
             tx.execute("UPDATE cloud_game_migrations SET candidate_id=?1 WHERE account_id=?2 AND owner_key=?3
@@ -2652,6 +2669,7 @@ fn retain_decision(
                 "account",
                 text(h, "event_id")?,
                 Some(&mut proposal),
+                None,
             )?;
             preserve(db, account, &proposal, "unsealed")?;
             count
@@ -2738,6 +2756,7 @@ pub fn record_developer_override(db: &Connection, source: &Value, now: &str) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod recovery_tests;
     const ACCOUNT: &str = "local-game-account";
     fn vectors() -> Vec<Value> {
         serde_json::from_str::<Value>(include_str!(
@@ -3679,6 +3698,7 @@ mod tests {
                 "account",
                 text(&node["header"], "event_id").unwrap(),
                 None,
+                None,
             )
         };
         assert!(replay(&strict).is_err());
@@ -4193,32 +4213,8 @@ mod tests {
                 .into_iter()
                 .find(|e| e["header"]["scope"] == "project" && e["action"]["kind"] == "genesis")
                 .unwrap();
-            let h = &e["header"];
-            let now = text(h, "updated_at").unwrap();
-            let meta_id = text(h, "metadata_event_id").unwrap();
-            db.execute("INSERT INTO projects(id,name,infinite,unit,status,payload_json) VALUES('p','Project',1,'symbols','active','{}')",[]).unwrap();
-            db.execute("INSERT INTO project_order VALUES('p',0)", [])
-                .unwrap();
-            db.execute(
-                "INSERT INTO cloud_sync_project_bindings VALUES('p',?1,?2,?2)",
-                params![ACCOUNT, now],
-            )
-            .unwrap();
-            db.execute("INSERT INTO cloud_sync_project_bootstraps(project_id,account_id,device_id,bootstrap_id,mode,phase,remote_state,created_at,updated_at) VALUES('p',?1,?2,?3,'import_remote','captured','active',?4,?4)",params![ACCOUNT,scope.device_id,h["bootstrap_id"].as_str(),now]).unwrap();
-            let meta = json!({"version":1,"header":{"account_id":scope.canonical_user_id,"project_id":"p","entity_id":"p","device_id":scope.device_id,"bootstrap_id":h["bootstrap_id"],"event_id":meta_id,"revision":1,"generation":1,"operation":"create","parent_event_ids":[],"updated_at":now},"metadata":{"name":"Project","goal":null,"infinite":true,"unit":"symbols","status":"active","deadline":null,"personal_goal":0,"auto_freeze":true,"streak_enabled":true,"work_method":"manual","stages_enabled":false,"combine_stage_mindmaps":false},"deleted_at":null});
-            db.execute("INSERT INTO cloud_sync_inbox(account_id,event_id,server_sequence,device_id,project_id,entity_id,entity_type,operation,sync_revision,updated_at,state,received_at) VALUES(?1,?2,1,?3,'p','p','project_metadata','upsert',1,?4,'received',?4)",params![ACCOUNT,meta_id,scope.device_id,now]).unwrap();
-            db.execute("INSERT INTO cloud_sync_event_objects VALUES(?1,?2,1,1,zeroblob(24),zeroblob(16),?3)",params![ACCOUNT,meta_id,now]).unwrap();
-            metadata::preserve_authenticated_event(
-                &mut db,
-                ACCOUNT,
-                "p",
-                &serde_json::to_vec(&meta).unwrap(),
-                now,
-            )
-            .unwrap();
-            if case != "ordinary" {
-                metadata::mark_recovered_import_for_test(&db, ACCOUNT, "p");
-            }
+            let seq = if case == "late" { 101 } else { 2 };
+            recovery_tests::seed_project(&mut db, &scope, &e, case != "ordinary", seq);
             let mut source = json!({"gamer":{"coins":321,"complete_bonus_projects":["project:p"]},"notifications":{"read":["local"]}});
             if case == "claim" {
                 source["gamer"]["complete_bonus_projects"] = json!([]);
@@ -4239,9 +4235,6 @@ mod tests {
                 local["header"]["entity_id"] = json!(format!("game:project:{id}"));
                 preserve(&db, ACCOUNT, &local, "unsealed").unwrap();
             }
-            let seq = if case == "late" { 101 } else { 2 };
-            db.execute("INSERT INTO cloud_sync_inbox(account_id,event_id,server_sequence,device_id,project_id,entity_id,entity_type,operation,sync_revision,updated_at,state,received_at) VALUES(?1,?2,?3,?4,'p',?5,'project_game','event',1,?6,'received',?6)",params![ACCOUNT,h["event_id"].as_str(),seq,scope.device_id,h["entity_id"].as_str(),now]).unwrap();
-            db.execute("INSERT INTO cloud_sync_event_objects VALUES(?1,?2,1,1,zeroblob(24),zeroblob(16),?3)",params![ACCOUNT,h["event_id"].as_str(),now]).unwrap();
             drop(db);
             let mut privileged =
                 crate::sqlite::open_privileged_remote_apply_database(&path).unwrap();
