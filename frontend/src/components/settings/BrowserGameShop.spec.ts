@@ -28,6 +28,19 @@ function setup() {
 }
 
 describe('Web game shop', () => {
+  it('finds items across tabs and keeps the selected catalog item in the cart when clearing search', async () => {
+    const { wrapper, trade } = setup()
+    await wrapper.get('.item-category[value="Парфюм"]').trigger('click')
+    const search = wrapper.get('input[type="search"]')
+    await search.setValue('билет лотерейный')
+    expect(wrapper.findAll('.item-details')).toHaveLength(1)
+    await wrapper.get('.item-add').trigger('click')
+    await search.setValue('')
+    expect(wrapper.get('.item-category[aria-pressed=true]').attributes('value')).toBe('Парфюм')
+    expect(wrapper.getComponent(ShoppingCart).props('lines')[0]?.item.key).toBe('Лотерейный билет')
+    expect(trade).not.toHaveBeenCalled()
+  })
+
   it('only submits after an explicit confirmation, with the selected canonical item and count', async () => {
     const { wrapper, trade } = setup()
     await wrapper.get('.item-details').trigger('click')
@@ -51,7 +64,7 @@ describe('Web game shop', () => {
     await flushPromises()
     expect(borrow).toHaveBeenCalledExactlyOnceWith(90, 30)
     expect(trade).not.toHaveBeenCalled()
-    await wrapper.findAll('.item-category')[1]!.trigger('click')
+    await wrapper.get('.item-category[value="Предметы"]').trigger('click')
     await wrapper.findAll('.item-details').find(button => button.text().includes('Лотерейный билет'))!.trigger('click')
     expect(wrapper.get('.purchase-confirm__actions button:last-child').attributes('disabled')).toBeDefined()
   })
@@ -82,7 +95,7 @@ describe('Web game shop', () => {
   it('shows perfume pyramids, level gates and the one-bottle limit in the shared shop', async () => {
     const { wrapper, state } = setup()
     const key = 'Midnight Cartographer'
-    await wrapper.findAll('.item-category')[2]!.trigger('click')
+    await wrapper.get('.item-category[value="Парфюм"]').trigger('click')
     expect(wrapper.findAll('.item-details')).toHaveLength(29)
     const card = () => wrapper.get('.item-details[value="' + key + '"]')
     expect(wrapper.get('.item-details[value="Poppies in the Epilogue"]').text()).toContain('Уровень 32')
@@ -142,7 +155,7 @@ describe('Web game shop', () => {
     trade.mockResolvedValue(false)
     const perfume = shopCatalog.findIndex(item => item[1] === 'First Cherry')
     await wrapper.setProps({ state: { ...state, coins: '100000.000000', level: 1 } })
-    await wrapper.findAll('.item-category')[2]!.trigger('click')
+    await wrapper.get('.item-category[value="Парфюм"]').trigger('click')
     await wrapper.get('.item-add').trigger('click')
     const cart = wrapper.getComponent(ShoppingCart)
     expect(cart.props('lines')[0]?.item.price).toBe(50_000)

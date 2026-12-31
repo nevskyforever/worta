@@ -20,10 +20,16 @@ it('shows real account balances and canonical inventory in six languages, with n
   expect(wrapper.get('[data-testid="cloud-game-coins"]').text()).toBe(locale.formatNumber(Number(value.coins),2))
   expect(wrapper.get('[data-testid="cloud-game-level"]').text()).toBe(String(value.level))
   expect(wrapper.findAll('button:not(.item-category, .item-details)')).toHaveLength(0)
+  const search=wrapper.get('input[type="search"]')
+  expect(search.attributes('placeholder')).toBe(locale.translate('Поиск по инвентарю'))
+  const name=wrapper.get('.item-details .game-tile-name').text()
+  await search.setValue(name.toLocaleUpperCase(locale.localeTag))
+  expect(wrapper.get('.item-details .game-tile-name').text()).toBe(name)
+  await search.setValue('')
   expect(wrapper.get('.count-badge').text()).toBe('×2')
   await wrapper.get('.item-details').trigger('click')
   expect(wrapper.get('.game-detail .game-art').attributes('data-art')).toBe('freeze')
-  expect(wrapper.findAll('button:not(.item-category, .item-details, .game-detail-close), input')).toHaveLength(0)
+  expect(wrapper.findAll('button:not(.item-category, .item-details, .game-detail-close), input:not([type="search"])')).toHaveLength(0)
   await wrapper.get('.game-detail-close').trigger('click')
  }
  const next=structuredClone(value);next.coins='225.000000';next.inventory[0]!.count=3

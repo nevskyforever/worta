@@ -1985,7 +1985,7 @@ try {
     await coins.filter({hasText:/355[.,]8/}).waitFor()
     const categories = inventory.locator('.item-category')
     assert.deepEqual(await categories.evaluateAll(options => options.map(o => o.value)),
-      ['Зелья', 'Предметы', 'Парфюм'])
+      ['Все', 'Зелья', 'Предметы', 'Парфюм'])
     const savedFilter = page.waitForResponse(r => r.url().endsWith('/preferences') && r.request().method() === 'PUT')
     await inventory.locator('.item-category[value="Парфюм"]').click()
     await inventory.locator('.empty-copy').waitFor()
