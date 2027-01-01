@@ -80,9 +80,8 @@ const persistenceScope: NotesScope = {
   stageId: props.map.stage_id,
 }
 
-const editorSource = computed(
-  () => `${import.meta.env.BASE_URL}mindmap-assets/index.html`,
-)
+declare const __WORTA_MINDMAP_VERSION__: string
+const editorSource = `${import.meta.env.BASE_URL}mindmap-assets/${__WORTA_MINDMAP_VERSION__}/index.html`
 
 // The iframe does not inherit the application's theme variables.
 function mapAppearance(): MapAppearance {

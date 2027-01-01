@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import {mount,flushPromises} from '@vue/test-utils'
 import {createPinia} from 'pinia'
 import {beforeEach,describe,it,expect,vi} from 'vitest'
@@ -326,6 +328,33 @@ it('keeps a rejected autosave visible when the tab switch flushed the same edit'
   }
 })
 
+it('loads the map document, controls and relative modules from one versioned directory', () => {
+  const wrapper = mount(MindMapEditor, {
+    props: { map: mindMapFixture(), mobile: true, cloud: true, workspace: true, persist: vi.fn(), importXMind: vi.fn() },
+    global: { plugins: [createPinia()], stubs: { IonIcon: true, IonSpinner: true } },
+  })
+  try {
+    const url = new URL(wrapper.get('iframe').element.src)
+    expect(url.pathname).toMatch(/^\/mindmap-assets\/[a-f0-9]{20}\/index\.html$/)
+    const asset = (name: string) => {
+      const path = new URL(name, url).pathname
+      expect(path).toBe(url.pathname.replace('index.html', name))
+      const bytes = readFileSync(resolve('public', '.' + path))
+      expect(bytes.equals(readFileSync(resolve('../mindmap_assets', name)))).toBe(true)
+      return bytes.toString()
+    }
+    const html = asset('index.html')
+    expect(html).toContain('src="app.js"')
+    expect(html).toContain('href="MindElixir.css"')
+    asset('MindElixir.css')
+    const script = asset('app.js')
+    for (const name of ['viewport.js', 'MindElixir.js', 'i18n.js']) {
+      expect(script).toContain(`'./${name}'`)
+      asset(name)
+    }
+  } finally { wrapper.unmount() }
+})
+
 it('keeps mobile status at the top and fits node editing to the visible keyboard viewport', async () => {
   vi.useFakeTimers()
   const visual = Object.assign(new EventTarget(), { height: 410, offsetTop: 16 })
@@ -352,8 +381,11 @@ it('keeps mobile status at the top and fits node editing to the visible keyboard
     await frame.trigger('load')
     expect(wrapper.get('.mindmap-editor__status').text()).toContain('несохранённые')
     expect(wrapper.get('.node-controls .remove').attributes('disabled')).toBeDefined()
-    await wrapper.get('.node-controls .edit').trigger('click')
+    // A double tap inside the iframe opens the keyboard without a toolbar click.
+    editing = true
+    await vi.advanceTimersByTimeAsync(150)
     await flushPromises()
+    expect(wrapper.findAll('.editing-node .node-controls button')).toHaveLength(7)
     expect(wrapper.get('.editing-node').attributes('style')).toContain('height: 410px')
     expect(wrapper.get('.mindmap-editor__status').text()).toContain('несохранённые')
     visual.height = 320
@@ -364,6 +396,9 @@ it('keeps mobile status at the top and fits node editing to the visible keyboard
     await wrapper.get('.node-controls .done').trigger('click')
     expect(wrapper.find('.editing-node').exists()).toBe(false)
     expect(wrapper.get('.mindmap-editor__status').text()).toContain('несохранённые')
+    await wrapper.get('.node-controls .edit').trigger('click')
+    expect(wrapper.find('.editing-node .node-controls .done').exists()).toBe(true)
+    await wrapper.get('.node-controls .done').trigger('click')
     await wrapper.setProps({ map: { ...map, read_only: true } })
     expect(wrapper.find('.node-controls').exists()).toBe(false)
   } finally { wrapper.unmount(); vi.unstubAllGlobals(); vi.useRealTimers() }

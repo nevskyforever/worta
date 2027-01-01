@@ -1,4 +1,5 @@
-import { copyFileSync, mkdirSync, rmSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
 
@@ -21,16 +22,24 @@ function syncMindMapAssets(): Plugin {
     'MindElixir.css',
     'LICENSE.txt',
     'NOTICE.txt',
-  ]
+  ].map(name => ({ name, data: readFileSync(resolve(source, name)) }))
+
+  // The iframe loads its own relative scripts, styles and ES modules. A query
+  // on index.html alone would still let the browser reuse an older bridge.
+  const hash = createHash('sha256')
+  for (const { name, data } of webAssets) hash.update(name).update(':' + data.length + ':').update(data)
+  const version = hash.digest('hex').slice(0, 20)
+  const directory = resolve(target, version)
 
   return {
     name: 'nfprogress-mindmap-assets',
+    config: () => ({ define: { __WORTA_MINDMAP_VERSION__: JSON.stringify(version) } }),
     configResolved(config) {
       if (config.command === 'build' && config.publicDir) checkPublicAssets(config.publicDir)
       rmSync(target, { recursive: true, force: true })
-      mkdirSync(target, { recursive: true })
-      for (const fileName of webAssets) {
-        copyFileSync(resolve(source, fileName), resolve(target, fileName))
+      mkdirSync(directory, { recursive: true })
+      for (const { name, data } of webAssets) {
+        writeFileSync(resolve(directory, name), data)
       }
     },
   }
