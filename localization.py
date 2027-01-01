@@ -7708,6 +7708,16 @@ _PERFUME_HELP = {
 }
 
 _WRITING_ACTIVITY = {
+    'Записей': ('Entries', 'Registros', 'Einträge', 'Entrées', 'Registros'),
+    'Объём уже учтён': (
+        'Length already recorded', 'Extensión ya registrada', 'Textumfang bereits erfasst',
+        'Longueur déjà enregistrée', 'Tamanho já registrado',
+    ),
+    'Записи добавляются в редакторе': (
+        'Add entries in the editor', 'Añade registros en el editor', 'Einträge im Editor hinzufügen',
+        'Ajoutez les entrées dans l’éditeur', 'Adicione registros no editor',
+    ),
+    'Только просмотр': ('Read-only', 'Solo lectura', 'Schreibgeschützt', 'Lecture seule', 'Somente leitura'),
     'Темп работы': ('Writing pace', 'Ritmo de escritura', 'Schreibtempo', 'Rythme d’écriture', 'Ritmo de escrita'),
     'Регулярность': ('Consistency', 'Constancia', 'Regelmäßigkeit', 'Régularité', 'Regularidade'),
     'Рекорды': ('Personal bests', 'Récords', 'Rekorde', 'Records', 'Recordes'),

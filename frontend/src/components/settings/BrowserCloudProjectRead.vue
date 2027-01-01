@@ -1008,13 +1008,15 @@ async function startStreakTracking() {
 }
 const progressSaveFailed = ref(false)
 const progressSaved = ref(false)
-const progressFeedback = ref<string | null>(null)
 const removingProgress = ref(false)
-function reportProgressRemoval() {
-  progressFeedback.value = t('Запись прогресса удалена, итог пересчитан.')
-  notifications.success(progressFeedback.value)
+function reportProgressEntry(entry: BrowserProgressView['entries'][number], owner: Pick<BrowserProgressView, 'unit'>) {
+  const notice = progressChangeNotification({ entry }, owner, t, locale.formatNumber, locale.formatUnit)
+  if (notice) notifications.show(notice.message, notice.kind)
 }
-watch([selectedStage, progressSelection, panel], () => { progressSaved.value = false; progressFeedback.value = null; progressSaveFailed.value = false })
+function reportProgressRemoval() {
+  notifications.success(t('Запись прогресса удалена, итог пересчитан.'))
+}
+watch([selectedStage, progressSelection, panel], () => { progressSaved.value = false; progressSaveFailed.value = false })
 let controller: AbortController | null = null
 let disposed = false
 // Only the already sealed event can be retried. Never substitute a later
@@ -1141,7 +1143,7 @@ async function loadRecovery(live: boolean): Promise<void> {
   consumablesWritable.value = false
   gameWriteFailed.value = false
   nativeMetadata.value = null
-  nativeStageBalance.value = false; progressSaved.value = false; progressFeedback.value = null
+  nativeStageBalance.value = false; progressSaved.value = false
   progressGate.value = false; progressSaveFailed.value = false
   try {
     if (props.workspace && props.gameOnly && !props.projectId) {
@@ -1242,7 +1244,7 @@ async function saveProgress(progress: BrowserProgressView | undefined, action: P
   if (!controller || controller.signal.aborted || publishing.value || progressSaving.value || !progressWritable.value) return
   const signal = controller.signal
   removingProgress.value = 'remove' in action
-  progressSaving.value = true; progressSaveFailed.value = false; progressSaved.value = false; progressFeedback.value = null
+  progressSaving.value = true; progressSaveFailed.value = false; progressSaved.value = false
   try {
     if (result.value?.planHead) {
       const previous = result.value.game?.head.event_id
@@ -1256,11 +1258,7 @@ async function saveProgress(progress: BrowserProgressView | undefined, action: P
           : snapshotDetail.value?.project.stages.find(stage => stage.id === stageId)
         if ('remove' in action) reportProgressRemoval()
         else if (entry && owner) {
-          const notice = progressChangeNotification({ entry }, owner, t, locale.formatNumber, locale.formatUnit)
-          if (notice) {
-            progressFeedback.value = notice.message
-            notifications.show(notice.message, notice.kind)
-          }
+          reportProgressEntry(entry, owner)
           const head = updated.game?.head
           if (head && previous && head.event_id !== previous) {
             for (const id of [...head.parents, head.event_id]) {
@@ -1282,13 +1280,15 @@ async function saveProgress(progress: BrowserProgressView | undefined, action: P
     if (!signal.aborted) {
       recovery.value = updated
       if ('remove' in action) reportProgressRemoval()
+      else if (!action.document) {
+        const chain = updated.progress?.find(value => value.stage_id === progress.stage_id)
+        const entry = chain?.entries.at(-1)
+        if (chain && entry) reportProgressEntry(entry, chain)
+      }
       progressSaved.value = 'total' in action
     }
   } catch {
-    if (!signal.aborted) {
-      progressSaveFailed.value = true
-      notifications.error(t('Не удалось сохранить изменения.'))
-    }
+    if (!signal.aborted) progressSaveFailed.value = true
   } finally { progressSaving.value = false }
 }
 onMounted(async () => {
@@ -1427,10 +1427,10 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
           <ProgressWorkspace v-if="progressEntity && (progressChain || !detail.unknown.includes(progressEntity.id))"
             v-model="progressSelection" :key="entity.id" :project="detail.project" :activity-threshold="threshold"
             :busy="progressSaving || publishing" :submitting="progressSaving && !removingProgress" :fixed-stage-id="selectedStage" :text-symbols="textSymbols" :read-only="!canWriteProgress"
-            :success="progressFeedback"
             :error="progressSaveFailed ? t('Не удалось сохранить изменения.') : null"
             @record="saveProgress(progressChain, {total: $event.new_total, edited_symbols: $event.edited_symbols})"
             @remove="progressChain && saveProgress(progressChain, { remove: $event })" />
+          <p v-else-if="progressSaveFailed" role="alert">{{ t('Не удалось сохранить изменения.') }}</p>
         </div>
         <StatisticsWorkspace v-if="statistics || (!selectedStage && detail.project.stages.length)" v-model:entity-id="statsId" :statistics="statistics"
           :project="detail.project" :fixed-stage-id="selectedStage" />

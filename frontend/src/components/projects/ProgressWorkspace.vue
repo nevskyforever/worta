@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { IonIcon, IonSpinner } from '@ionic/vue'
-import { addCircleOutline, chevronDownOutline, layersOutline, trashOutline } from 'ionicons/icons'
+import { addCircleOutline, checkmarkCircleOutline, chevronDownOutline, layersOutline, trashOutline } from 'ionicons/icons'
 
 import FriendlyStatus from '@/components/settings/FriendlyStatus.vue'
 import { useLocaleStore } from '@/stores/locale'
 import { displayedStreak, maxActivitySymbols, validThreshold } from '@/core/progress/streakPreferences'
 import { normalizeProgressTotal } from '@/core/progress/calculations'
+import { UNIT_FACTORS } from '@/core/projects/units'
 import type { ProgressCreate, ProgressEntry, Project } from '@/types/api'
 import type { SyncSummary } from '@/types/integrations'
 import { convertProjectUnit } from '@/utils/projectPlanning'
@@ -22,9 +23,8 @@ const props = withDefaults(
     syncs?: SyncSummary[]
     textSymbols?: Record<string, number>
     error?: string | null
-    success?: string | null
   }>(),
-  { submitting: false, syncs: () => [], textSymbols: () => ({}), error: null, success: null, fixedStageId: null },
+  { submitting: false, syncs: () => [], textSymbols: () => ({}), error: null, fixedStageId: null },
 )
 
 const emit = defineEmits<{
@@ -62,12 +62,29 @@ const manualEntryLocked = computed(() => lifecycleReadOnly.value || selectedEnti
 const canRecordEdit = computed(() => props.activityThreshold !== undefined && !manualEntryLocked.value
   && props.project.status === 'активен' && selectedEntity.value.status === 'активен'
   && !!displayedStreak(props.project, selectedStageId.value ? selectedEntity.value : null, props.activityThreshold))
-const textSymbols = computed(() => props.textSymbols[selectedEntity.value.id] ?? 0)
-const applicationMethod = computed(() => selectedEntity.value.work_method === 'app')
-const textTotal = computed(() => convertProjectUnit(textSymbols.value, 'symbols', selectedEntity.value.unit))
-const hasTextSource = computed(() => applicationMethod.value
-  && textSymbols.value > 0
-  && Math.abs(textTotal.value - selectedEntity.value.total) >= 0.009)
+const textSymbols = computed(() => selectedEntity.value.work_method === 'app'
+  ? props.textSymbols[selectedEntity.value.id] : undefined)
+const volumeRecorded = computed(() => {
+  const symbols = textSymbols.value
+  // Equal length alone cannot rule out pending edits in activity mode.
+  if (symbols === undefined || props.activityThreshold !== undefined || lifecycleReadOnly.value) return false
+  const { unit, total, progress_entries } = selectedEntity.value
+  if (!symbols && !progress_entries.length) return false
+  const volume = unit === 'author_list' ? symbols / UNIT_FACTORS.author_list : convertProjectUnit(symbols, 'symbols', unit)
+  return Math.abs(volume - total) < 0.009
+})
+const entryNote = computed(() => {
+  if (completed.value) return t(sharedProject.value
+    ? 'Завершённый проект или источник доступен только для просмотра.'
+    : 'Завершённый проект или этап доступен только для просмотра.')
+  if (sharedProject.value) return t('Прогресс Общего проекта обновляется через синхронизацию.')
+  if (props.readOnly) return t('Только просмотр')
+  if (selectedEntity.value.work_method === 'sync') return t('Включена синхронизация. Ручная запись прогресса недоступна.')
+  if (selectedEntity.value.work_method === 'app') {
+    return volumeRecorded.value ? t('Объём уже учтён') : t('Записи добавляются в редакторе')
+  }
+  return null
+})
 
 function numberFrom(value: string | number): number {
   return Number(String(value).replace(',', '.'))
@@ -121,6 +138,7 @@ function requestRemove(entry: ProgressEntry): void {
   const prompt = t('Удалить эту запись прогресса? Итоговое значение будет пересчитано.')
     + (selectedEntity.value.progress_heads === undefined ? '' : `\n\n${t('Последующие действия будут перенесены явно. Оригинальная история останется сохранённой.')}`)
   if (!window.confirm(prompt)) return
+  validationError.value = null
   emit('remove', entry.id, selectedStageId.value)
 }
 
@@ -137,22 +155,7 @@ watch(
 
 <template>
   <section class="progress-workspace" aria-labelledby="progress-workspace-heading">
-    <div class="workspace-section-heading">
-      <div>
-        <p>{{ t('Рабочий ритм') }}</p>
-        <h2 id="progress-workspace-heading">{{ t('Запись прогресса') }}</h2>
-      </div>
-    </div>
-
-    <p v-if="manualEntryLocked && showEntryControls" class="read-only-note">
-      {{ sharedProject
-        ? t('Прогресс Общего проекта обновляется через синхронизацию.')
-        : selectedEntity.work_method === 'sync'
-          ? t('Включена синхронизация. Ручная запись прогресса недоступна.')
-          : selectedEntity.work_method === 'app'
-            ? t('Прогресс добавляется из текста во встроенном редакторе.')
-          : t(sharedProject ? 'Завершённый проект или источник доступен только для просмотра.' : 'Завершённый проект или этап доступен только для просмотра.') }}
-    </p>
+    <h2 id="progress-workspace-heading">{{ t('Запись прогресса') }}</h2>
 
     <div class="progress-entry-layout">
       <form v-if="manualForm || chooseHistory" class="progress-entry-form" novalidate @submit.prevent="record">
@@ -204,19 +207,23 @@ watch(
         <button class="nf-button nf-button--secondary" type="submit" :disabled="busy">{{ t('Записать редактуру') }}</button>
         <small id="edit-entry-hint">{{ t('Запишите правки, если объём текста не изменился. Они учитываются только в активности.') }}</small>
       </form>
-      <div v-if="applicationMethod" class="progress-entry-form">
-        <div class="progress-entry-heading"><h3>{{ t('Текст документа') }}</h3></div>
-        <p>{{ t('В документе') }}: <strong>{{ locale.formatNumber(textSymbols, 0) }} {{ locale.formatUnit('symbols', textSymbols) }}</strong></p>
-        <p class="read-only-note">{{ hasTextSource || activityThreshold !== undefined ? t('Добавление записи доступно в редакторе текста.') : t('Текущий объём текста уже записан в прогрессе.') }}</p>
+      <div v-if="entryNote" class="entry-summary">
+        <div v-if="textSymbols !== undefined" class="document-summary">
+          <span>{{ t('Текст документа') }}</span>
+          <strong>{{ locale.formatNumber(textSymbols, 0) }} {{ locale.formatUnit('symbols', textSymbols) }}</strong>
+        </div>
+        <p class="read-only-note">
+          <IonIcon v-if="volumeRecorded" :icon="checkmarkCircleOutline" aria-hidden="true" />
+          {{ entryNote }}
+        </p>
       </div>
 
-      <div class="progress-feedback" aria-live="polite">
+      <div v-if="validationError || error" class="progress-feedback">
         <p v-if="validationError" ref="validationSummary" class="feedback-error" role="alert" tabindex="-1">
           {{ validationError }}
         </p>
-        <FriendlyStatus v-else-if="error?.startsWith('progress_')" :code="error" subsystem="sync" />
+        <FriendlyStatus v-else-if="error?.startsWith('progress_')" :code="error" subsystem="sync" role="alert" />
         <p v-else-if="error" class="feedback-error" role="alert">{{ error }}</p>
-        <p v-else-if="success" class="feedback-success">{{ success }}</p>
       </div>
     </div>
 
@@ -238,7 +245,7 @@ watch(
         <tbody>
           <tr v-for="entry in entries" :key="entry.id">
             <td>{{ locale.formatDate(entry.writing_day ?? entry.created_at) }}</td>
-            <td v-if="entry.edited_symbols && !entry.added">
+            <td v-if="entry.edited_symbols && !entry.added" class="history-edit">
               {{ t('Редактура') }} · {{ locale.formatNumber(entry.edited_symbols, 0) }} {{ locale.formatUnit('symbols', entry.edited_symbols) }}
             </td>
             <td v-else :class="entry.added < 0 ? 'negative-value' : 'positive-value'">
@@ -265,18 +272,32 @@ watch(
 </template>
 
 <style scoped>
-.progress-workspace { margin-top: var(--nf-space-7); }
-.workspace-section-heading { display: flex; gap: var(--nf-space-4); align-items: flex-end; justify-content: space-between; margin-bottom: var(--nf-space-4); }
-.workspace-section-heading p { margin: 0 0 var(--nf-space-1); color: var(--nf-color-accent); font-size: 0.72rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }
-.workspace-section-heading h2 { margin: 0; color: var(--nf-color-text); font-family: var(--nf-font-serif); font-size: clamp(1.7rem, 4vw, 2.3rem); }
-.read-only-note { padding: var(--nf-space-3); border-left: 0.25rem solid var(--nf-color-warning); border-radius: var(--nf-radius-sm); background: color-mix(in srgb, var(--nf-color-warning) 9%, var(--nf-color-surface)); color: var(--nf-color-text); }
+.progress-workspace {
+  container-type: inline-size;
+  margin-top: var(--nf-space-6);
+  color: var(--nf-color-text);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+h2 { margin: 0 0 var(--nf-space-4); font-size: clamp(1.35rem, 3cqi, 1.75rem); font-weight: 650; }
 .progress-entry-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--nf-space-3); align-items: start; }
-.progress-entry-form { display: grid; gap: var(--nf-space-3); padding: var(--nf-space-4); border: 1px solid color-mix(in srgb, var(--nf-color-primary) 38%, var(--nf-color-border)); border-radius: var(--nf-radius-md); background: linear-gradient(135deg, var(--nf-color-surface), color-mix(in srgb, var(--nf-color-primary-soft) 45%, var(--nf-color-surface))); box-shadow: var(--nf-shadow-card); }
+.progress-entry-form, .entry-summary, .history-table-wrap {
+  border: 1px solid var(--nf-color-border); border-radius: var(--nf-radius-md); background: var(--nf-color-surface);
+}
+.entry-summary {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: .5rem 1rem; padding: .85rem 1rem; color: var(--nf-color-text-muted); font-size: .875rem; line-height: 1.4;
+}
+.document-summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: .25rem .75rem; }
+.document-summary strong { color: var(--nf-color-text); font-size: 1rem; }
+.read-only-note { display: flex; align-items: center; gap: .4rem; margin: 0; }
+.read-only-note ion-icon { flex: none; font-size: 1.1rem; color: var(--nf-color-success); }
+.progress-entry-form { display: grid; gap: var(--nf-space-3); padding: var(--nf-space-4); }
 .edit-entry { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
 .edit-entry label { display: grid; gap: var(--nf-space-1); }
 .edit-entry small { grid-column: 1 / -1; color: var(--nf-color-text-muted); }
 .progress-entry-heading { display: flex; align-items: end; }
-.progress-entry-form h3 { margin: 0; color: var(--nf-color-primary); font-family: var(--nf-font-serif); font-size: 1.2rem; }
+.progress-entry-form h3, .history-heading h3 { margin: 0; font-size: 1rem; font-weight: 650; }
 .progress-entry-fields { display: grid; grid-template-columns: minmax(7rem, 0.8fr) minmax(9rem, 1fr) minmax(11rem, 1.3fr) auto; gap: var(--nf-space-3); align-items: end; }
 .progress-entry-fields > div,
 .progress-entry-fields label,
@@ -293,30 +314,59 @@ watch(
 .progress-entry-form strong { min-height: 3rem; padding: 0.75rem 0; color: var(--nf-color-text); font-size: 1.15rem; }
 .progress-entry-form input { width: 100%; min-height: 3rem; padding: 0.65rem 0.8rem; border: 1px solid var(--nf-color-border); border-radius: var(--nf-radius-sm); background: var(--nf-color-surface-raised); color: var(--nf-color-text); }
 .progress-entry-form input:focus-visible { border-color: var(--nf-color-primary); box-shadow: 0 0 0 3px var(--nf-color-primary-soft); outline: 0; }
-.progress-feedback { min-height: 1rem; }
 .progress-feedback p { margin: 0; padding: var(--nf-space-3); border-radius: var(--nf-radius-sm); font-size: 0.85rem; }
 .feedback-error { background: color-mix(in srgb, var(--nf-color-danger) 10%, var(--nf-color-surface)); color: var(--nf-color-danger); }
-.feedback-success { background: color-mix(in srgb, var(--nf-color-success) 10%, var(--nf-color-surface)); color: var(--nf-color-success); }
-.history-heading { display: flex; align-items: baseline; justify-content: space-between; margin-top: var(--nf-space-5); }
-.history-heading h3 { margin: 0; color: var(--nf-color-text); font-size: 1rem; }
-.history-heading span { color: var(--nf-color-text-muted); font-size: 0.78rem; }
-.history-table-wrap { max-height: min(24rem, 50vh); margin-top: var(--nf-space-3); overflow: auto; overscroll-behavior: contain; border: 1px solid var(--nf-color-border); border-radius: var(--nf-radius-md); background: var(--nf-color-surface); }
-.history-table { width: 100%; min-width: 34rem; border-collapse: collapse; color: var(--nf-color-text); }
-.history-table th,
-.history-table td { padding: 0.8rem var(--nf-space-4); border-bottom: 1px solid var(--nf-color-border); text-align: left; }
-.history-table th { position: sticky; top: 0; z-index: 1; background: var(--nf-color-surface); color: var(--nf-color-text-muted); font-size: 0.72rem; text-transform: uppercase; }
+.history-heading { display: flex; gap: .75rem; align-items: baseline; margin: 1.25rem 0 .625rem; }
+.history-heading span { color: var(--nf-color-text-muted); font-size: .8125rem; }
+.history-table-wrap { max-height: min(24rem, 50vh); overflow: auto; overscroll-behavior: contain; }
+.history-table {
+  width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0;
+  font-size: .875rem; line-height: 1.35;
+}
+.history-table th, .history-table td {
+  padding: .15rem 1rem; text-align: end; vertical-align: middle;
+  border-bottom: 1px solid color-mix(in srgb, var(--nf-color-border) 52%, transparent);
+}
+.history-table th {
+  position: sticky; top: 0; z-index: 1; padding-block: .5rem;
+  background: color-mix(in srgb, var(--nf-color-surface-muted) 65%, var(--nf-color-surface));
+  color: var(--nf-color-text-muted); font-size: .78rem; font-weight: 600;
+}
+.history-table :is(th, td):first-child { text-align: start; }
+.history-table th:first-child { width: 28%; }
+.history-table th:last-child { width: 3.75rem; }
+.history-table td.history-action-cell { padding-inline: 0 .75rem; }
 .history-table tbody tr:last-child td { border-bottom: 0; }
-.positive-value { color: var(--nf-color-success); font-weight: 700; }
-.negative-value { color: var(--nf-color-danger); font-weight: 700; }
-.history-action-cell { width: 3.5rem; text-align: right !important; }
-.history-delete { display: grid; width: 2.75rem; height: 2.75rem; margin-left: auto; padding: 0; place-items: center; border: 0; border-radius: var(--nf-radius-sm); background: transparent; color: var(--nf-color-danger); cursor: pointer; }
-.history-delete:hover:not(:disabled) { background: color-mix(in srgb, var(--nf-color-danger) 10%, transparent); }
+.history-table tbody tr:is(:hover, :focus-within) { background: color-mix(in srgb, var(--nf-color-primary) 5%, transparent); }
+.positive-value { color: color-mix(in srgb, var(--nf-color-success) 68%, var(--nf-color-text)); font-weight: 600; }
+.negative-value { color: color-mix(in srgb, var(--nf-color-danger) 78%, var(--nf-color-text)); font-weight: 600; }
+.history-edit { color: var(--nf-color-text-muted); font-size: .8125rem; }
+.history-delete {
+  display: grid; place-items: center; width: 2rem; height: 2rem; margin-inline-start: auto; padding: 0;
+  border: 0; border-radius: var(--nf-radius-sm); background: transparent; color: var(--nf-color-text-muted);
+  font-size: 1rem; cursor: pointer;
+}
+.history-delete:is(:hover, :focus-visible):not(:disabled) {
+  background: color-mix(in srgb, var(--nf-color-danger) 10%, transparent); color: var(--nf-color-danger);
+}
+.history-delete:focus-visible { outline-offset: -2px; }
 .history-delete:disabled { opacity: 0.4; cursor: not-allowed; }
-.empty-history { margin: var(--nf-space-3) 0 0; padding: var(--nf-space-5); border: 1px dashed var(--nf-color-border); border-radius: var(--nf-radius-md); color: var(--nf-color-text-muted); }
+.empty-history { margin: 0; padding: 1rem; border: 1px dashed var(--nf-color-border); border-radius: var(--nf-radius-md); color: var(--nf-color-text-muted); font-size: .875rem; }
 
-@media (max-width: 48rem) {
-  .workspace-section-heading { align-items: stretch; flex-direction: column; }
-  .progress-entry-fields, .edit-entry { grid-template-columns: 1fr; }
+@media (pointer: coarse) {
+  .history-delete { width: 2.75rem; height: 2.75rem; }
+}
+@container (max-width: 48rem) {
+  .progress-entry-fields, .edit-entry { grid-template-columns: minmax(0, 1fr); }
   .progress-stage-select { width: auto; }
+}
+@container (max-width: 35rem) {
+  .entry-summary { align-items: flex-start; flex-direction: column; gap: .35rem; }
+  .history-table { font-size: .8125rem; }
+  .history-table th, .history-table td { padding-inline: .35rem; }
+  .history-table th:first-child { width: 32%; }
+  .history-table th:last-child { width: 3rem; }
+  .history-table td.history-action-cell { padding-inline-end: .25rem; }
+  .history-table th, .history-edit { font-size: .75rem; }
 }
 </style>

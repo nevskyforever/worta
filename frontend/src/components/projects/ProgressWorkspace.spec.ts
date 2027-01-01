@@ -1,7 +1,8 @@
 import { createPinia } from 'pinia'
 import { mount } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
+import { useLocaleStore } from '@/stores/locale'
 import { projectFixture } from '@/test/fixtures'
 
 import ProgressWorkspace from './ProgressWorkspace.vue'
@@ -74,12 +75,15 @@ describe('ProgressWorkspace', () => {
     })
     expect(wrapper.find('#progress-new-total').exists()).toBe(false)
     expect(wrapper.get('#progress-entity').attributes('disabled')).toBeUndefined()
+    expect(wrapper.findAll('.read-only-note')).toHaveLength(1)
+    expect(wrapper.get('.read-only-note').text()).toContain('только для просмотра')
     await wrapper.get('form').trigger('submit')
     expect(wrapper.emitted('record')).toBeUndefined()
     await wrapper.get('#progress-entity').setValue(manual.id)
     expect(wrapper.emitted('update:modelValue')?.[0]).toEqual([manual.id])
     await wrapper.setProps({ modelValue:manual.id, readOnly:false })
     expect(wrapper.get('#progress-new-total').attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('.read-only-note').exists()).toBe(false)
     await wrapper.setProps({ fixedStageId:text.id })
     expect(wrapper.find('#progress-entity').exists()).toBe(false)
     wrapper.unmount()
@@ -112,15 +116,94 @@ describe('ProgressWorkspace', () => {
     expect(wrapper.get('.read-only-note').text()).toContain('Включена синхронизация')
   })
 
-  it('does not offer a duplicate text entry in the project workspace', () => {
+  it('shows the document length and a single status, without a second way to record text', async () => {
     const project = projectFixture({ work_method: 'app', total: 12 })
     const wrapper = mount(ProgressWorkspace, {
       props: { project, busy: false, textSymbols: { [project.id]: 12 } },
       global: { plugins: [createPinia()], stubs: ionicStubs },
     })
 
-    expect(wrapper.find('button:not([type="submit"])').exists()).toBe(false)
-    expect(wrapper.get('.progress-entry-form').text()).toContain('уже записан')
+    expect(wrapper.find('button').exists()).toBe(false)
+    expect(wrapper.get('.document-summary strong').text()).toBe('12 символов')
+    expect(wrapper.findAll('.read-only-note').map(note => note.text())).toEqual(['Объём уже учтён'])
+    expect(wrapper.find('.progress-feedback').exists()).toBe(false)
+
+    await wrapper.setProps({ activityThreshold: 5 })
+    expect(wrapper.get('.read-only-note').text()).toBe('Записи добавляются в редакторе')
+    await wrapper.setProps({ activityThreshold: undefined, textSymbols: { [project.id]: 9 } })
+    expect(wrapper.get('.read-only-note').text()).toBe('Записи добавляются в редакторе')
+    await wrapper.setProps({ readOnly: true, error: 'Не удалось сохранить изменения.' })
+    expect(wrapper.findAll('.read-only-note').map(note => note.text())).toEqual(['Только просмотр'])
+    expect(wrapper.get('[role="alert"]').text()).toBe('Не удалось сохранить изменения.')
+  })
+
+  it('does not present a missing or empty document as a saved entry', async () => {
+    const project = projectFixture({ work_method: 'app', total: 0 })
+    const wrapper = mount(ProgressWorkspace, {
+      props: { project, busy: false },
+      global: { plugins: [createPinia()], stubs: ionicStubs },
+    })
+    expect(wrapper.find('.document-summary').exists()).toBe(false)
+    expect(wrapper.get('.read-only-note').text()).toBe('Записи добавляются в редакторе')
+    expect(wrapper.get('.empty-history').text()).toContain('пока нет')
+    await wrapper.setProps({ textSymbols: { [project.id]: 0 } })
+    expect(wrapper.get('.document-summary strong').text()).toBe('0 символов')
+    expect(wrapper.get('.read-only-note').text()).toBe('Записи добавляются в редакторе')
+  })
+
+  it('compares author sheets at the same precision as the document editor', async () => {
+    const stage = projectFixture({ id: 'draft', work_method: 'app', total: 0.12, unit: 'author_list' })
+    const wrapper = mount(ProgressWorkspace, {
+      props: {
+        project: projectFixture({ stages: [stage], stages_enabled: true, unit: stage.unit }),
+        fixedStageId: stage.id, busy: false, textSymbols: { draft: 4800 },
+      },
+      global: { plugins: [createPinia()], stubs: ionicStubs },
+    })
+    expect(wrapper.get('.read-only-note').text()).toBe('Объём уже учтён')
+    await wrapper.setProps({ textSymbols: { draft: 4000 } })
+    expect(wrapper.get('.read-only-note').text()).toBe('Записи добавляются в редакторе')
+  })
+
+  it('keeps individual changes on the same writing day and confirms removal of the selected stage entry', async () => {
+    const entry = {
+      id: 'addition', new_total: 88, new_total_symbols: 88, added: 88, added_symbols: 88,
+      added_progress: 0, created_at: '2026-12-21T01:15:00', writing_day: '2026-12-20',
+    }
+    const stage = projectFixture({ id: 'draft', total: 87, progress_entries: [
+      entry,
+      { ...entry, id: 'cut', new_total: 87, new_total_symbols: 87, added: -1, added_symbols: -1 },
+      { ...entry, id: 'edit', new_total: 87, new_total_symbols: 87, added: 0, added_symbols: 0, edited_symbols: 34 },
+    ] })
+    const pinia = createPinia()
+    const locale = useLocaleStore(pinia)
+    locale.language = 'ru'
+    const wrapper = mount(ProgressWorkspace, {
+      props: { project: projectFixture({ stages: [stage], stages_enabled: true }), fixedStageId: stage.id, busy: false },
+      global: { plugins: [pinia], stubs: ionicStubs },
+    })
+    const rows = wrapper.findAll('.history-table tbody tr')
+    expect(wrapper.get('.history-heading span').text()).toBe('Записей: 3')
+    expect(rows.map(row => row.get('td').text())).toEqual(Array(3).fill(locale.formatDate(entry.writing_day)))
+    expect(rows[0]!.get('.history-edit').text()).toBe('Редактура · 34 символа')
+    expect(rows[1]!.get('.negative-value').text()).toBe('-1')
+    expect(rows[2]!.get('.positive-value').text()).toBe('+88')
+    expect(rows.map(row => row.get('td:nth-child(3)').text())).toEqual(['87', '87', '88'])
+
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    const remove = rows[1]!.get('.history-delete')
+    await wrapper.get('form').trigger('submit')
+    await remove.trigger('click')
+    expect(wrapper.emitted('remove')).toBeUndefined()
+    expect(wrapper.get('[role="alert"]').text()).toContain('отличающееся от текущего')
+    await remove.trigger('click')
+    expect(wrapper.emitted('remove')).toEqual([['cut', 'draft']])
+    await wrapper.setProps({ error: 'Ошибка удаления' })
+    expect(wrapper.get('[role="alert"]').text()).toBe('Ошибка удаления')
+    await wrapper.setProps({ readOnly: true })
+    expect(remove.attributes('disabled')).toBeDefined()
+    await remove.trigger('click')
+    expect(confirm).toHaveBeenCalledTimes(2)
   })
 })
 

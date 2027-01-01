@@ -276,7 +276,8 @@ export const useProjectsStore = defineStore('projects', () => {
         projectId,
         stageId: payload.stage_id,
         newTotal: payload.new_total,
-        ...(payload.expected_heads===undefined?{}:{expectedHeads:payload.expected_heads}),
+        ...(payload.edited_symbols === undefined ? {} : { editedSymbols: payload.edited_symbols }),
+        ...(payload.expected_heads === undefined ? {} : { expectedHeads: payload.expected_heads }),
       })
       storeProject(result.project)
       announceDataChange('projects')

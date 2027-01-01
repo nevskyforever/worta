@@ -85,9 +85,17 @@ function workspaceStubs() {
     IonPage: { template: '<div><slot /></div>' },
     IonSpinner: true,
     ProgressWorkspace: {
-      props: ['textSymbols', 'activityThreshold'],
-      emits: ['record', 'remove'],
-      template: '<div><output class="text-symbols" :data-threshold="activityThreshold">{{ textSymbols }}</output><button class="progress-record" type="button" @click="$emit(\'record\', { new_total: 25100 })">record</button><button class="progress-remove" type="button" @click="$emit(\'remove\', \'entry-id\')">remove</button></div>',
+      name: 'ProgressWorkspace',
+      props: ['textSymbols', 'activityThreshold', 'error'],
+      emits: ['record', 'remove', 'update:modelValue'],
+      template: `
+        <div class="progress-stub">
+          <output class="text-symbols" :data-threshold="activityThreshold">{{ textSymbols }}</output>
+          <p v-if="error" role="alert">{{ error }}</p>
+          <button class="progress-record" type="button" @click="$emit('record', { new_total: 25100 })">record</button>
+          <button class="progress-remove" type="button" @click="$emit('remove', 'entry-id')">remove</button>
+        </div>
+      `,
     },
     ProjectEditDialog: true,
     ProgressShareMenu: {
@@ -280,6 +288,26 @@ describe('ProjectDetailPage progress sharing', () => {
     wrapper.unmount()
   })
 
+  it('keeps the first rejected entry error next to the form without a second alert or toast', async () => {
+    vi.mocked(projectsApi.get).mockResolvedValue(projectFixture({
+      id: 'project-id', stages_enabled: true,
+      stages: [projectFixture({ id: 'first' }), projectFixture({ id: 'second' })],
+    }))
+    vi.mocked(projectsApi.recordProgress).mockRejectedValueOnce('Ошибка записи')
+    const pinia = createPinia()
+    const wrapper = mountWorkspace(pinia)
+    await flushPromises()
+    await wrapper.get('.progress-record').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.progress-stub [role="alert"]').text()).toBe('Ошибка записи')
+    expect(wrapper.findAll('[role="alert"]')).toHaveLength(1)
+    expect(useNotificationsStore(pinia).notifications).toHaveLength(0)
+    wrapper.getComponent({ name: 'ProgressWorkspace' }).vm.$emit('update:modelValue', 'second')
+    await flushPromises()
+    expect(wrapper.find('.progress-stub [role="alert"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('shows game reward messages and refreshes notification history after progress', async () => {
     const nextProject = projectFixture({ id: 'project-id', total: 25_100 })
     vi.mocked(projectsApi.recordProgress).mockResolvedValue({
@@ -326,6 +354,8 @@ describe('ProjectDetailPage progress sharing', () => {
     await flushPromises()
 
     const notificationStore = useNotificationsStore(pinia)
+    expect(wrapper.get('.progress-stub').attributes('success')).toBeUndefined()
+    expect(wrapper.text()).not.toContain('В проект добавлено 100 символов')
     expect(notificationStore.notifications).toEqual(expect.arrayContaining([
       expect.objectContaining({
         kind: 'success',
@@ -349,6 +379,10 @@ describe('ProjectDetailPage progress sharing', () => {
     await flushPromises()
     expect(remove).toHaveBeenCalledWith('project-id', null, 'entry-id', ['head'])
     expect(vi.mocked(projectsApi.get).mock.calls.length).toBeGreaterThan(1)
+    expect(wrapper.get('.progress-stub').attributes('success')).toBeUndefined()
+    expect(useNotificationsStore(pinia).notifications).toEqual([
+      expect.objectContaining({ kind: 'success', message: 'Запись прогресса удалена, итог пересчитан.' }),
+    ])
     wrapper.unmount()
   })
 

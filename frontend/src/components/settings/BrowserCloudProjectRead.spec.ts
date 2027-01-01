@@ -3,6 +3,8 @@ import { defineComponent, ref } from 'vue'
 import { routeLocationKey, routerKey } from 'vue-router'
 import { ApiError } from '@/api/client'
 import { useMotionStore } from '@/stores/motion'
+import { useNotificationsStore } from '@/stores/notifications'
+import ProgressWorkspace from '@/components/projects/ProgressWorkspace.vue'
 import { phoneLayout } from '@/composables/useLayoutQuery'
 import { noteFixture } from '@/test/noteFixtures'
 import { createPinia, setActivePinia } from 'pinia'
@@ -492,19 +494,95 @@ it('opens a verified project Map in secure read-only mode even when Stages exist
   expect(wrapper.find('[data-testid="cloud-map-read"]').exists()).toBe(false)
 })
 
+const confirmedEntry = {
+  entry_id: 'entry', new_total: '120.000000', delta: '20.000000', unit: 'symbols',
+  writing_day: '2026-11-23', writing_time: null, occurred_at: '2026-11-23T12:00:00Z',
+} as const
+
+function webProgressView(cursor: number, entries: typeof confirmedEntry[], method = 'manual') {
+  return {
+    projectId: 'project', cursor, planHead: { header: {} },
+    metadata: { name: 'Novel', status: 'активен', unit: 'symbols', work_method: method, goal: 1000 },
+    materials: { notes: [], maps: [], documents: [], heads: [] },
+    progress: [{ project_id: 'project', stage_id: null, base_total: '100.000000', event_id: String(cursor), entries }],
+  }
+}
+
+it('notifies once on a confirmed Web entry and removal, with rejected removal shown only in the form', async () => {
+  const pinia = createPinia()
+  const notices = useNotificationsStore(pinia)
+  const save = vi.fn().mockResolvedValueOnce(webProgressView(10, [confirmedEntry]))
+    .mockRejectedValueOnce(new Error('refused')).mockResolvedValueOnce(webProgressView(11, []))
+  const session = { status: 'unlocked', onRevoked: () => () => {},
+    readCloudProject: async () => webProgressView(9, []), materialCapabilities: async () => ({}),
+    progressWriteReady: async () => true, saveWebProgress: save }
+  const wrapper = mount(BrowserCloudProjectRead, {
+    props: { session: session as unknown as BrowserCloudAccountSession, workspace: true,
+      projectId: 'project', section: 'project', autoOpenRecovery: true },
+    global: { plugins: [pinia] },
+  })
+  try {
+    await flushPromises()
+    const form = wrapper.getComponent(ProgressWorkspace)
+    form.vm.$emit('record', { new_total: 120 })
+    await flushPromises()
+    expect(notices.notifications.map(n => n.message)).toEqual(['В проект добавлено 20 символов'])
+    expect(form.attributes('success')).toBeUndefined()
+    expect(form.text()).not.toContain('В проект добавлено 20 символов')
+    form.vm.$emit('remove', 'entry')
+    await flushPromises()
+    expect(form.get('[role="alert"]').text()).toBe('Не удалось сохранить изменения.')
+    expect(wrapper.findAll('[role="alert"]')).toHaveLength(1)
+    expect(notices.notifications).toHaveLength(1)
+    form.vm.$emit('remove', 'entry')
+    await flushPromises()
+    expect(form.find('[role="alert"]').exists()).toBe(false)
+    expect(form.attributes('success')).toBeUndefined()
+    expect(notices.notifications.map(n => n.message)).toEqual([
+      'В проект добавлено 20 символов', 'Запись прогресса удалена, итог пересчитан.',
+    ])
+  } finally { wrapper.unmount() }
+})
+
+it('retains the editor failure state until a progress retry is acknowledged', async () => {
+  const pinia = createPinia()
+  const session = { status: 'unlocked', onRevoked: () => () => {},
+    readCloudProject: async () => webProgressView(9, [], 'app'),
+    materialCapabilities: async () => ({ document: true }), progressWriteReady: async () => true,
+    saveWebProgress: vi.fn().mockRejectedValueOnce(new Error('refused'))
+      .mockResolvedValueOnce(webProgressView(10, [confirmedEntry], 'app')) }
+  const editor = defineComponent({ props: { failed: Boolean, recorded: Boolean }, emits: ['record'], template: '<div />' })
+  const wrapper = mount(BrowserCloudProjectRead, {
+    props: { session: session as unknown as BrowserCloudAccountSession, workspace: true,
+      projectId: 'project', section: 'texts', autoOpenRecovery: true },
+    global: { plugins: [pinia], stubs: { BrowserDocumentEditor: editor } },
+  })
+  try {
+    await flushPromises()
+    const active = wrapper.getComponent(editor)
+    active.vm.$emit('record', 120)
+    await flushPromises()
+    expect(active.props()).toMatchObject({ failed: true, recorded: false })
+    expect(useNotificationsStore(pinia).notifications).toHaveLength(0)
+    active.vm.$emit('record', 120)
+    await flushPromises()
+    expect(active.props()).toMatchObject({ failed: false, recorded: true })
+  } finally { wrapper.unmount() }
+})
+
 it('keeps the previous total until the server-confirmed Progress projection arrives', async () => {
   const { presentProgress } = await import('@/platform/web/progressView')
-  const show = (total: number, eventId: string) => ({
+  const show = (entries: typeof confirmedEntry[], eventId: string) => ({
     project: { name: 'Project' }, notes: [], stages: [], documents: [],
     progress: [presentProgress({ project_id: 'project', stage_id: null, event_id: eventId,
-      base_total: total.toFixed(6), entries: [] },
+      base_total: '100.000000', entries },
     { unit: 'symbols', goal: 1000, infinite: false, created_at: null }, '2026-11-23')],
   })
   let confirm!: (value: ReturnType<typeof show>) => void
   const save = vi.fn(() => new Promise<ReturnType<typeof show>>(resolve => { confirm = resolve }))
   const session = { status: 'unlocked', onRevoked: () => () => {},
     readCloudProject: vi.fn().mockRejectedValue(new BrowserReplayError('unsupported_history')),
-    readRecoveryProject: vi.fn().mockResolvedValue(show(100, 'before')),
+    readRecoveryProject: vi.fn().mockResolvedValue(show([], 'before')),
     progressWriteReady: vi.fn().mockResolvedValue(true), saveProgress: save,
   } as unknown as BrowserCloudAccountSession
   const pinia = createPinia()
@@ -517,8 +595,18 @@ it('keeps the previous total until the server-confirmed Progress projection arri
   await pane().get('form').trigger('submit')
   expect(save).toHaveBeenCalledWith('project', null, 'before', { total: 120 }, expect.any(AbortSignal))
   expect(pane().get('[data-testid="cloud-progress-total"]').text()).toBe('100')
-  confirm(show(120, 'confirmed')); await flushPromises()
+  const notices = useNotificationsStore(pinia)
+  expect(notices.notifications).toHaveLength(0)
+  confirm(show([confirmedEntry], 'confirmed')); await flushPromises()
   expect(pane().get('[data-testid="cloud-progress-total"]').text()).toBe('120')
+  expect(notices.notifications.map(n => n.message)).toEqual(['В проект добавлено 20 символов'])
+  save.mockRejectedValueOnce(new Error('refused'))
+  await pane().get('input').setValue('130')
+  await pane().get('form').trigger('submit')
+  await flushPromises()
+  expect(pane().get('[role="alert"]').text()).toBe('Не удалось сохранить изменения.')
+  expect(pane().get('[data-testid="cloud-progress-total"]').text()).toBe('120')
+  expect(notices.notifications).toHaveLength(1)
   wrapper.unmount()
 })
 
