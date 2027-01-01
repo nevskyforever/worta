@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -416,6 +417,13 @@ class EncryptedPullDescriptor:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class GameReadiness:
+    ready: bool
+    missing_devices: int
+    requires_activity: bool = False
+
+
 class SyncService:
     """C9 metadata-only transport; server order is not conflict resolution."""
 
@@ -733,12 +741,15 @@ class SyncService:
                 state.document_delta_v1_required = True
             return True, delta
 
+    @staticmethod
+    def _activity_reader(device: SyncDevice) -> bool:
+        return device.account_game_streak_reward_events and device.account_game_activity_events
+
     @classmethod
     def _require_history_reader(cls, state: SyncUserState, device: SyncDevice, accepts_delta: bool, accepts_activity: bool) -> None:
         # A previous installation on the same device may have declared support.
         # Require evidence from the executable serving this request as well.
-        if state.activity_required and not (accepts_activity and device.account_game_streak_reward_events
-                                             and device.account_game_activity_events):
+        if state.activity_required and not (accepts_activity and cls._activity_reader(device)):
             raise SyncProtocolError('game_reader_required', 'This history requires an activity reader.', 409)
         if state.document_delta_v1_required and not (accepts_delta and cls._delta_reader_ready(device)):
             raise SyncProtocolError('document_delta_reader_required',
@@ -781,9 +792,39 @@ class SyncService:
             for domain in ('project', 'account')
         )
 
-    def game_gate(self, session: Session, user_id: object, *, skills: bool = False, consumables: bool = False, cabinet: bool = False, creative_surge: bool = False, awards: bool = False, quests: bool = False, bank: bool = False, weekly: bool = False, sessions: bool = False, specialization: bool = False, daily: bool = False, creative: bool = False, equipment: bool = False, item_effect: bool = False, route_token: bool = False, legacy_buff: bool = False, savings: bool = False, merge: bool = False, reconcile: bool = False, auto_freeze: bool = False, streak_reward: bool = False, activity: bool = False) -> tuple[bool, int]:
+    @classmethod
+    def _can_pin_activity(cls, session: Session, state: SyncUserState, devices: Sequence[SyncDevice]) -> bool:
+        # Never infer a codec from an ACK. A declared reader must cover the
+        # legacy prefix, and only the account-wide v24 fence can exclude an
+        # older reader. Registration and ACKs themselves stay untouched.
+        readers = [d for d in devices if cls._activity_reader(d)
+                   and (not state.compression_id1_required or d.compression_id1)
+                   and (not state.document_delta_v1_required or cls._delta_reader_ready(d))]
+        if not readers:
+            return False
+        if state.activity_required:
+            # Even registering again cannot grant the old executable access.
+            return True
+        covered = max(d.last_ack_sequence for d in readers)
+        legacy = [d for d in devices if not cls._activity_reader(d)]
+        if not legacy or not all(0 < d.last_ack_sequence < covered for d in legacy):
+            return False
+        # A recently connected old client may simply be between pages. Only
+        # transition if a newer, confirmed event postdates its last contact.
+        accepted = session.scalar(select(SyncEvent.accepted_at).where(
+            SyncEvent.user_id == state.user_id, SyncEvent.server_sequence == covered,
+        ))
+        return accepted is not None and all(d.last_seen_at < accepted for d in legacy)
+
+    def game_gate(self, session: Session, user_id: object, *, skills: bool = False, consumables: bool = False,
+                  cabinet: bool = False, creative_surge: bool = False, awards: bool = False, quests: bool = False,
+                  bank: bool = False, weekly: bool = False, sessions: bool = False, specialization: bool = False,
+                  daily: bool = False, creative: bool = False, equipment: bool = False, item_effect: bool = False,
+                  route_token: bool = False, legacy_buff: bool = False, savings: bool = False, merge: bool = False,
+                  reconcile: bool = False, auto_freeze: bool = False, streak_reward: bool = False,
+                  activity: bool = False, allow_activity_upgrade: bool = False) -> GameReadiness:
         devices = session.scalars(select(SyncDevice).where(SyncDevice.user_id == user_id)).all()
-        missing = sum(
+        unsupported = {device.device_id for device in devices if (
             not self.game_reader_ready(device)
             or (skills and not device.account_game_skill_events)
             or (consumables and not device.account_game_consumable_events)
@@ -805,12 +846,23 @@ class SyncService:
             or ((merge or reconcile) and not device.account_game_merge_events)
             or (reconcile and not device.account_game_reconcile_events)
             or (auto_freeze and not device.account_game_auto_freeze_events)
-            or ((streak_reward or activity) and not device.account_game_streak_reward_events)
-            or (activity and not device.account_game_activity_events)
-            for device in devices
-        )
-        mode, _ = self.capabilities(session, user_id)
-        return bool(devices) and missing == 0 and mode == 3, missing
+        )}
+        missing = len(unsupported)
+        if activity or streak_reward:
+            missing += sum(
+                device.device_id not in unsupported and (
+                    not self._activity_reader(device) if activity else not device.account_game_streak_reward_events
+                ) for device in devices
+            )
+        state = self._sync.user_state(session, user_id)
+        if not devices or state is None or state.writer_transport_version != 3:
+            return GameReadiness(False, missing)
+        if missing and not unsupported and allow_activity_upgrade:
+            # A queued v23 credit can precede the first v24 event. It can
+            # resume only with the same protection as the newer format.
+            if self._can_pin_activity(session, state, devices):
+                return GameReadiness(True, 0, requires_activity=True)
+        return GameReadiness(missing == 0, missing, requires_activity=activity)
 
     def declare_game_reader(self, session: Session, user_id: object, request) -> None:
         try:
@@ -1297,10 +1349,21 @@ class SyncService:
                 # Its request schema admits Notes only; metadata uses v3.
                 if not (transport_version == 2 and state.writer_transport_version == 3):
                     self._require_transport_mode(state, transport_version)
-                if (activity_event or any(item.event.entity_type in ('project_game', 'account_game') for item in items)) and not self.game_gate(session, user_id, skills=skill_event, consumables=consumable_event, cabinet=cabinet_event, creative_surge=creative_surge_event, awards=awards_event, quests=quests_event, bank=bank_event, weekly=weekly_event, sessions=sessions_event, specialization=specialization_event, daily=daily_event, creative=creative_event, equipment=equipment_event, item_effect=item_effect_event, route_token=route_token_event, legacy_buff=legacy_buff_event, savings=savings_event, merge=merge_event, reconcile=reconcile_event, auto_freeze=auto_freeze_event, streak_reward=streak_reward_event, activity=activity_event)[0]:
-                    raise SyncProtocolError('game_readers_not_ready', 'Registered devices must support both Game readers and their dependencies.', 409)
-                if activity_event:
-                    state.activity_required = True
+                pin_activity = False
+                if activity_event or any(item.event.entity_type in ('project_game', 'account_game') for item in items):
+                    gate = self.game_gate(
+                        session, user_id, skills=skill_event, consumables=consumable_event, cabinet=cabinet_event,
+                        creative_surge=creative_surge_event, awards=awards_event, quests=quests_event, bank=bank_event,
+                        weekly=weekly_event, sessions=sessions_event, specialization=specialization_event,
+                        daily=daily_event, creative=creative_event, equipment=equipment_event,
+                        item_effect=item_effect_event, route_token=route_token_event, legacy_buff=legacy_buff_event,
+                        savings=savings_event, merge=merge_event, reconcile=reconcile_event, auto_freeze=auto_freeze_event,
+                        streak_reward=streak_reward_event, activity=activity_event,
+                        allow_activity_upgrade=accepts_activity and format_profile == BASELINE_PROFILE,
+                    )
+                    if not gate.ready:
+                        raise SyncProtocolError('game_readers_not_ready', 'Registered devices must support both Game readers and their dependencies.', 409)
+                    pin_activity = gate.requires_activity
                 if any(item.event.entity_type in ('document', 'progress', 'project_game') for item in items) and not self.document_gate(session, user_id)[0]:
                     raise SyncProtocolError('document_readers_not_ready', 'Registered devices must support document readers.', 409)
                 if any(item.event.entity_type == 'progress' for item in items) and not self.progress_gate(session, user_id)[0]:
@@ -1402,6 +1465,9 @@ class SyncService:
                                              format_profile if state.writer_transport_version == 3 else None)
                     if device is not None:
                         self.require_compression_reader(state, device)
+                    # Returning a receipt for old bytes cannot upgrade the account.
+                    if pin_activity:
+                        state.activity_required = True
                     # The 6.2 writer did not send Accept on push. Keep this
                     # path only for the existing declared readers. A new
                     # profile must additionally attest the current executable.
@@ -1886,6 +1952,9 @@ class SyncService:
                     if session.scalar(coverage) != cursor - device.last_ack_sequence:
                         raise SyncProtocolError('encrypted_sync_event_incomplete', 'Incomplete ACK range.')
                     device.last_ack_sequence = cursor
+                # A reader still catching up must not look dormant between pages.
+                if transport_version == 3:
+                    device.last_seen_at = utc_now()
                 return device.last_ack_sequence
         except Exception:
             session.rollback()

@@ -227,7 +227,20 @@ def read_preferences(request: Request, response: Response, current: Authenticate
                      session: Session = Depends(get_cloud_session)) -> WebPreferences | None:
     read_profile(request)
     response.headers['Cache-Control'] = 'no-store'
-    row = session.get(PreferencesRow, current.user.id)
+    response.headers.add_vary_header('X-Worta-Game-Reader')
+    # Read the floor and ciphertext in one snapshot, including accounts
+    # that stored preferences before creating their sync state.
+    snapshot = session.execute(
+        select(PreferencesRow, SyncUserState.activity_required).select_from(User)
+        .outerjoin(PreferencesRow, PreferencesRow.user_id == User.id)
+        .outerjoin(SyncUserState, SyncUserState.user_id == User.id)
+        .where(User.id == current.user.id)
+    ).one_or_none()
+    if snapshot is None:
+        raise HTTPException(401, detail={'code': 'invalid_token'})
+    row, activity_required = snapshot
+    if activity_required and not _accepts_activity(request):
+        raise HTTPException(409, detail={'code': 'sync_format_unsupported'})
     if row is None:
         return None
     require_supported_profile(row.format_profile)
@@ -248,12 +261,19 @@ def write_preferences(body: WebPreferences, request: Request, current: Authentic
         raise HTTPException(422, detail={'code': 'invalid_preferences_envelope'})
     params = dict(uid=current.user.id, revision=body.revision, nonce=decode_canonical_base64url(envelope.nonce),
                   ciphertext=ciphertext, profile=profile, producer=producer, baseline=BASELINE_PROFILE)
-    if web_game_version is not None:
-        if web_game_version != 24:
-            raise HTTPException(422, detail={'code': 'preferences_version_invalid'})
-        service = SyncService()
-        state = SyncRepository().ensure_user_state(session, current.user.id, lock=True)
-        if not service.game_gate(session, current.user.id, activity=True)[0]:
+    if web_game_version not in (None, 24):
+        raise HTTPException(422, detail={'code': 'preferences_version_invalid'})
+    # A legacy CAS must serialize with the first v24 commit, even if it
+    # guessed the next revision or initially read a legacy snapshot.
+    state = SyncRepository().ensure_user_state(session, current.user.id, lock=True)
+    if state.activity_required and not _accepts_activity(request):
+        raise HTTPException(409, detail={'code': 'sync_format_unsupported'})
+    if web_game_version == 24:
+        gate = SyncService().game_gate(
+            session, current.user.id, activity=True,
+            allow_activity_upgrade=profile == BASELINE_PROFILE and _accepts_activity(request),
+        )
+        if not gate.ready:
             raise HTTPException(409, detail={'code': 'game_readers_not_ready'})
         state.activity_required = True
     # Preferences never advance the project cursor or ACK.
@@ -513,6 +533,10 @@ def compatibility(request: Request, response: Response,
                   current: AuthenticatedUser = Depends(get_current_accepted_user),
                   session: Session = Depends(get_cloud_session)):
     response.headers['Cache-Control'] = 'no-store'
+    response.headers.add_vary_header('X-Worta-Game-Reader')
+    if not _accepts_activity(request) and session.scalar(select(SyncUserState.activity_required).where(
+            SyncUserState.user_id == current.user.id)):
+        raise HTTPException(409, detail={'code': 'sync_format_unsupported'})
     blocked = blocked_sync_groups(session, current.user.id)
     try:
         require_readable_groups(blocked, _selective(request))
@@ -848,10 +872,21 @@ def game_reader_gate(web_game_version: int | None = Query(default=None),
                      session: Session = Depends(get_cloud_session)) -> ContentNoteCapabilityGate:
     if web_game_version not in (None, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24):
         raise _error(SyncProtocolError('web_game_parameters_invalid', 'Invalid Web Game parameters.', 422))
-    ready, missing = SyncService().game_gate(session, current.user.id, skills=web_game_version == 3, consumables=web_game_version == 4, cabinet=web_game_version == 5, creative_surge=web_game_version == 6, awards=web_game_version == 7, quests=web_game_version == 8, bank=web_game_version == 9, weekly=web_game_version == 10, sessions=web_game_version == 11, specialization=web_game_version == 12, daily=web_game_version == 13, creative=web_game_version == 14, equipment=web_game_version == 15, item_effect=web_game_version == 16, route_token=web_game_version == 17, legacy_buff=web_game_version == 18, savings=web_game_version == 19, merge=web_game_version == 20, reconcile=web_game_version == 21, auto_freeze=web_game_version == 22, streak_reward=web_game_version == 23, activity=web_game_version == 24)
+    # Released 6.4 clients send only the version on this advisory GET.
+    # Actual writes must also prove the executable and recheck under lock.
+    gate = SyncService().game_gate(
+        session, current.user.id, skills=web_game_version == 3, consumables=web_game_version == 4,
+        cabinet=web_game_version == 5, creative_surge=web_game_version == 6, awards=web_game_version == 7,
+        quests=web_game_version == 8, bank=web_game_version == 9, weekly=web_game_version == 10,
+        sessions=web_game_version == 11, specialization=web_game_version == 12, daily=web_game_version == 13,
+        creative=web_game_version == 14, equipment=web_game_version == 15, item_effect=web_game_version == 16,
+        route_token=web_game_version == 17, legacy_buff=web_game_version == 18, savings=web_game_version == 19,
+        merge=web_game_version == 20, reconcile=web_game_version == 21, auto_freeze=web_game_version == 22,
+        streak_reward=web_game_version == 23, activity=web_game_version == 24, allow_activity_upgrade=True,
+    )
     if web_game_version == 1:
-        return WebGameWriteGate(ready=ready, missing_devices=missing)
-    return ContentNoteCapabilityGate(ready=ready, missing_devices=missing)
+        return WebGameWriteGate(ready=gate.ready, missing_devices=gate.missing_devices)
+    return ContentNoteCapabilityGate(ready=gate.ready, missing_devices=gate.missing_devices)
 
 
 @router.put('/cover-reader-capabilities', status_code=status.HTTP_204_NO_CONTENT)

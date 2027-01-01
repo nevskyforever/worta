@@ -440,3 +440,148 @@ def test_note_reorder_checks_all_parents_before_commit(cloud_client):
     assert accepted.status_code == 200, accepted.text
     assert [r['server_sequence'] for r in accepted.json()['results']] == [3, 4]
     assert all(r['duplicate'] for r in send(a, 2, b, note_parent=parents, **params).json()['results'])
+
+
+def test_activity_preferences_preserve_legacy_history_until_reader_upgrade(cloud_client):
+    client, headers, device, api, _, send = workspace_sender(cloud_client)
+    engine = cloud_client[1]
+    legacy = str(uuid4())
+    registration = f'/api/v1/sync/devices/{legacy}'
+    assert client.put(registration, headers=headers).status_code == 200
+    readers = api + 'game-reader-capabilities'
+    current = declaration(device)
+    current['account'].update(streak_reward_events=True, activity_events=True)
+    for reader in (declaration(legacy), current):
+        progress_support(client, headers, reader['device_id'])
+        assert client.put(readers, headers=headers, json=reader).status_code == 204
+
+    protocol = dict(protocol_version=3, encrypted_sync_version=3)
+
+    def ack(target, cursor, auth):
+        return client.post(api + 'ack', headers=auth, json=dict(protocol, device_id=target, cursor=cursor))
+
+    first = _event(entity_id='project-1', entity_type='project_metadata')
+    second = dict(first, event_id=str(uuid4()), revision=2)
+    assert send(first, 0).status_code == 200
+    assert ack(legacy, 1, headers).status_code == 204
+    assert send(second, 1, workspace_parent=first['event_id']).status_code == 200
+    assert not client.get(readers + '?web_game_version=24', headers=headers).json()['ready']
+    assert ack(device, 2, headers).status_code == 204
+
+    prefs = api + 'preferences'
+    old = dict(revision=1, object=dict(_object(ciphertext=b'x' * 1040), crypto_version=2, aad_version=2))
+    assert client.put(prefs, headers=headers, json=old).json() == 1
+    read = {**headers, 'X-Worta-Game-Reader': '24', 'X-Worta-Sync-Profile': '1'}
+    write = {**read, 'X-Worta-Producers': '6.4.1'}
+    assert client.get(prefs, headers=read).json() == old
+    assert client.get(readers + '?web_game_version=24', headers=headers).json()['ready']
+
+    # A rejected compare-and-swap must leave the previous reader contract intact.
+    updated = dict(revision=2, object=dict(_object(b'a' * 24, b'y' * 1040), crypto_version=2, aad_version=2))
+    save = prefs + '?web_game_version=24'
+    assert client.put(save, headers=headers, json=updated).status_code == 409
+    stale = client.put(save, headers=write, json=dict(updated, revision=3))
+    assert stale.status_code == 409 and stale.json()['detail']['code'] == 'preferences_changed'
+    assert client.get(prefs, headers=headers).json() == old
+    with engine.connect() as db:
+        assert not db.scalar(text('SELECT activity_required FROM sync_user_state'))
+    assert client.put(save, headers=write, json=updated).json() == 2
+    assert client.put(save, headers=write, json=updated).status_code == 409
+    with engine.connect() as db:
+        assert db.scalar(text('SELECT activity_required FROM sync_user_state'))
+    for path in (prefs, api + 'compatibility'):
+        refused = client.get(path, headers=headers)
+        assert refused.status_code == 409 and refused.json()['detail']['code'] == 'sync_format_unsupported'
+    assert client.get(api + 'compatibility', headers=read).json()['blocked'] == []
+    recovery = '/api/v3/recovery/encrypted/history'
+    page = dict(since=0, expected_cursor=2, expected_epoch=2)
+    assert client.get(recovery, headers=headers, params=page).status_code == 409
+    assert len(client.get(recovery, headers=read, params=page).json()['items']) == 2
+    assert client.put(prefs, headers=headers, json=dict(old, revision=3)).status_code == 409
+    assert client.get(prefs, headers=read).json() == updated
+    assert client.put(registration, headers=headers).json()['last_ack_cursor'] == 1
+    assert client.get(readers + '?web_game_version=23', headers=headers).json()['ready']
+
+    entry = _event(entity_type='progress', operation='event', entity_id='project')
+    batch = dict(protocol, device_id=device, items=[dict(event=entry, object=_object())])
+    for duplicate in (False, True):
+        result = client.post(api + 'push?native_game_version=24', headers=write, json=batch)
+        assert result.json()['results'] == [dict(event_id=entry['event_id'], server_sequence=3, duplicate=duplicate)]
+
+    pull = dict(protocol, device_id=legacy, since=1)
+
+    def blocked(auth):
+        for result in (client.get(api + 'pull', headers=auth, params=pull), ack(legacy, 3, auth)):
+            assert result.status_code == 409 and result.json()['detail']['code'] == 'game_reader_required'
+
+    blocked(read)
+    assert client.put(readers, headers=read, json=dict(current, device_id=legacy)).status_code == 204
+    blocked(headers)
+    assert client.put(registration, headers=read).json()['last_ack_cursor'] == 1
+    page = client.get(api + 'pull', headers=read, params=pull).json()
+    assert [row['event']['event_id'] for row in page['items']] == [second['event_id'], entry['event_id']]
+    assert ack(legacy, 3, read).status_code == 204
+
+
+def test_legacy_streak_credit_retry_and_reader_return_during_upgrade(cloud_client):
+    client, headers, device, api, _, send = workspace_sender(cloud_client)
+    engine = cloud_client[1]
+    with engine.connect() as db:
+        user = str(db.scalar(text('SELECT user_id FROM sync_devices')))
+    readers = api + 'game-reader-capabilities'
+    current = declaration(device)
+    current['account'].update(streak_reward_events=True, activity_events=True)
+    progress_support(client, headers, device)
+    assert client.put(readers, headers=headers, json=current).status_code == 204
+    write = {**headers, 'X-Worta-Game-Reader': '24', 'X-Worta-Sync-Profile': '1', 'X-Worta-Producers': '6.4.1'}
+    protocol = dict(protocol_version=3, encrypted_sync_version=3)
+    url = api + 'account/push?native_game_version=23'
+
+    def credit(revision):
+        key = str(uuid4())
+        event = _event(scope='account', canonical_user_id=user, entity_type='account_game',
+                       entity_id='game:' + key, event_id=key, revision=revision)
+        del event['project_id']
+        return dict(protocol, device_id=device, items=[
+            dict(event=event, object=dict(_object(), crypto_version=2, aad_version=2)),
+        ])
+
+    def ack(target, cursor):
+        body = dict(protocol, device_id=target, cursor=cursor)
+        assert client.post(api + 'ack', headers=headers, json=body).status_code == 204
+
+    previous = credit(1)
+    assert client.post(url, headers=write, json=previous).status_code == 200
+    legacy = str(uuid4())
+    assert client.put(f'/api/v1/sync/devices/{legacy}', headers=headers).status_code == 200
+    progress_support(client, headers, legacy)
+    assert client.put(readers, headers=headers, json=declaration(legacy)).status_code == 204
+    first = _event(entity_id='project-1', entity_type='project_metadata')
+    assert send(first, 1).status_code == 200
+    ack(device, 2)
+    gate = readers + '?web_game_version=23'
+    # Neither a registration with no history nor one catching up is dormant.
+    assert not client.get(gate, headers=headers).json()['ready']
+    ack(legacy, 1)
+    assert not client.get(gate, headers=headers).json()['ready']
+    second = dict(first, event_id=str(uuid4()), revision=2)
+    assert send(second, 2, workspace_parent=first['event_id']).status_code == 200
+    ack(device, 3)
+    assert client.get(gate, headers=headers).json()['ready']
+    assert client.post(url, headers=write, json=previous).json()['results'][0]['duplicate']
+    pending = credit(2)
+    # The reader returns between the preflight and the write.
+    ack(legacy, 2)
+    assert client.post(url, headers=write, json=pending).status_code == 409
+    with engine.connect() as db:
+        assert not db.scalar(text('SELECT activity_required FROM sync_user_state'))
+        assert db.scalar(text('SELECT count(*) FROM sync_events')) == 3
+    third = dict(first, event_id=str(uuid4()), revision=3)
+    assert send(third, 3, workspace_parent=second['event_id']).status_code == 200
+    ack(device, 4)
+    for duplicate in (False, True):
+        result = client.post(url, headers=write, json=pending)
+        assert result.json()['results'][0]['duplicate'] is duplicate
+    with engine.connect() as db:
+        assert db.scalar(text('SELECT activity_required FROM sync_user_state'))
+        assert db.scalar(text("SELECT count(*) FROM sync_events WHERE entity_type='account_game'")) == 2
