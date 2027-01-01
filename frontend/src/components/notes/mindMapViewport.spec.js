@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { normalizeMindMapData } from '@/core/mindmap/normalization'
 
 // Use the shipped iframe bridge and Mind Elixir in jsdom, supplying only
 // the layout measurements that jsdom does not calculate.
@@ -57,10 +58,11 @@ afterEach(() => {
   document.body.replaceChildren()
 })
 
-function initialize(readOnly = false) {
+function initialize(readOnly = false, workspace = false) {
   bridge.initialize({
     data: structuredClone(map), locale: 'en', rootTopic: 'Root', readOnly, trackViewport: true,
     detachBranchLabel: 'Detach', attachBranchLabel: 'Attach',
+    workspace, centerLabel: 'Center', zoomInLabel: 'Zoom in', zoomOutLabel: 'Zoom out',
   })
   expect(JSON.parse(bridge.takeEvents())).toEqual([{ type: 'ready' }])
   return bridge.getDataString(false)
@@ -170,4 +172,49 @@ it('does not let a delayed saved position override navigation or user input', ()
   const [event] = JSON.parse(bridge.takeEvents())
   expect(event.viewport).toEqual(bridge.getViewport())
   expect(JSON.parse(event.payload)).not.toHaveProperty('viewport')
+})
+
+it('fits a compact workspace until a saved view takes over, without recording automatic zoom', () => {
+  const initial = initialize(false, true)
+  const canvas = document.querySelector('.map-container')
+  Object.defineProperties(canvas, { clientWidth: { get: () => width }, clientHeight: { value: 700 } })
+  Object.defineProperties(document.querySelector('me-nodes'), { offsetWidth: { value: 800 }, offsetHeight: { value: 600 } })
+  width = 560
+  for (const measure of layouts) measure()
+  expect(bridge.getViewport().scale).toBeCloseTo(0.7)
+  width = 320
+  for (const measure of layouts) measure()
+  expect(bridge.getViewport().scale).toBe(0.6)
+  const saved = { x: 8, y: 10, scale: 1.25, nodeId: 'target', branchId: null }
+  bridge.restoreViewport(saved)
+  for (const measure of layouts) measure()
+  expect(bridge.getViewport()).toEqual(saved)
+  expect(JSON.parse(bridge.takeEvents())).toEqual([])
+  expect(bridge.getDataString(false)).toBe(initial)
+})
+
+it('creates a topic with Tab that can be saved by the desktop repository', () => {
+  initialize(false, true)
+  bridge.focusNode('other')
+  document.querySelector('.map-container').dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }))
+  const editor = document.querySelector('#input-box')
+  editor.innerText = 'New topic'
+  editor.dispatchEvent(new FocusEvent('blur'))
+  const saved = normalizeMindMapData(JSON.parse(bridge.getDataString()))
+  expect(saved.nodeData.children[1].children).toMatchObject([{ topic: 'New topic', children: [] }])
+})
+
+it('closes map search with Escape and keeps the embedded preview independent', () => {
+  initialize(true, true)
+  const controls = document.querySelector('.mind-elixir-toolbar.rb')
+  expect(controls.querySelector('#toCenter').getAttribute('aria-label')).toBe('Center')
+  expect(controls.querySelector('.nfprogress-floating-control')).toBeNull()
+  const search = document.querySelector('.nfprogress-search-panel')
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true }))
+  expect(search.classList.contains('open')).toBe(true)
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+  expect(search.classList.contains('open')).toBe(false)
+  expect(document.activeElement).toBe(document.querySelector('.lt .nfprogress-floating-control'))
+  initialize(true)
+  expect(document.documentElement.classList.contains('map-workspace')).toBe(false)
 })

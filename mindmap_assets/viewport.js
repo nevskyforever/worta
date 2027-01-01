@@ -4,14 +4,26 @@ function center(element) {
 }
 
 // Keep navigation separate from the undo stack and the saved map.
-export function createMapViewport(mind, findNode, updateFocusButton) {
+export function createMapViewport(mind, findNode, updateFocusButton, workspace = false) {
   const listeners = new AbortController();
   const expandedForNavigation = new Set();
   const centerMap = mind.toCenter.bind(mind);
   let canRestore = true;
-  let observer = new ResizeObserver(() => {
-    if (canRestore) centerMap();
-  });
+  // Give small screens an overview on first open. Saved views, search
+  // targets and the first user gesture all stop this automatic positioning.
+  let observer = new ResizeObserver(automatic(() => {
+    if (!canRestore) return;
+    if (workspace) {
+      const { clientWidth: width, clientHeight: height } = mind.container;
+      if (!width || !height) return;
+      const compact = width < 768 || height < 500;
+      const scale = compact
+        ? Math.max(0.6, Math.min(1, width / mind.nodes.offsetWidth, height / mind.nodes.offsetHeight))
+        : 1;
+      if (scale !== mind.scaleVal) mind.scale(scale);
+    }
+    centerMap();
+  }));
   observer.observe(mind.container);
 
   function stopPositioning() {

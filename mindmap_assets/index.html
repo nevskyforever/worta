@@ -131,6 +131,107 @@
     .nfprogress-search-result:hover { background: #4f8cff20; }
     .nfprogress-search-empty { padding: 7px; color: #666; }
 
+    /* Workspace only. Embedded map comparisons use the original tool layout. */
+    .map-workspace {
+      --gap: clamp(8px, 1.3vw, 16px);
+      --tools-top: var(--top, var(--gap));
+    }
+
+    .map-workspace .mind-elixir-toolbar {
+      z-index: 30;
+      display: flex;
+      padding: 4px;
+      border-radius: 22px;
+      box-shadow: 0 2px 12px #0002, 0 0 0 1px #0001;
+      font-size: 20px;
+    }
+
+    .map-workspace .mind-elixir-toolbar.lt {
+      top: var(--tools-top);
+      left: 50%;
+      transform: translateX(-50%);
+    }
+
+    .map-workspace .mind-elixir-toolbar.rb {
+      right: var(--right, var(--gap));
+      bottom: var(--bottom, var(--gap));
+    }
+
+    .map-workspace .mind-elixir-toolbar span,
+    .map-workspace .mind-elixir-toolbar span + span {
+      display: grid;
+      place-items: center;
+      width: 44px;
+      height: 44px;
+      margin: 0;
+      border-radius: 16px;
+      cursor: pointer;
+    }
+
+    .map-workspace .mind-elixir-toolbar span:hover,
+    .map-workspace .mind-elixir-toolbar span:focus-visible {
+      background: color-mix(in srgb, currentColor 9%, transparent);
+    }
+
+    .map-workspace .context-menu .menu-list {
+      max-height: calc(100% - var(--top, 8px) - var(--bottom, 8px) - 120px);
+      max-width: calc(100% - 16px);
+      overflow: auto;
+      border-radius: 14px;
+      overscroll-behavior: contain;
+    }
+
+    .map-workspace .context-menu .menu-list li {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+
+    .map-workspace .nfprogress-search-panel {
+      --panel-top: calc(var(--tools-top) + 60px);
+      top: var(--panel-top);
+      left: 50%;
+      box-sizing: border-box;
+      width: min(360px, calc(100% - var(--left, 8px) - var(--right, 8px)));
+      max-height: calc(100% - var(--panel-top) - var(--bottom, 8px) - 60px);
+      transform: translateX(-50%);
+      overflow: auto;
+      border-radius: 16px;
+      color: var(--panel-color);
+    }
+
+    .map-workspace .nfprogress-search-input {
+      box-sizing: border-box;
+      font-size: 16px;
+      border: 1px solid #8888;
+      border-radius: 10px;
+      background: var(--bgcolor);
+      color: var(--color);
+    }
+
+    .map-workspace .nfprogress-search-result,
+    .map-workspace .nfprogress-search-empty {
+      min-height: 44px;
+      overflow-wrap: anywhere;
+      color: inherit;
+    }
+
+    @media (max-width: 767px) {
+      .map-workspace { --tools-top: calc(var(--top, var(--gap)) + 60px); }
+      .map-workspace .mind-elixir-toolbar.lt {
+        left: var(--left, var(--gap));
+        transform: none;
+      }
+    }
+
+    @media (max-width: 599px) {
+      .map-workspace .context-menu .menu-list {
+        max-height: calc(100% - var(--top, 8px) - var(--bottom, 8px) - 172px);
+      }
+      .map-workspace .mind-elixir-toolbar.rb {
+        right: 50%;
+        transform: translateX(50%);
+      }
+    }
   </style>
 </head>
 <body>

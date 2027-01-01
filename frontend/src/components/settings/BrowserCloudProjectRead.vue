@@ -1320,6 +1320,13 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
 .cloud-reader h3, .cloud-reader h4, .cloud-reader h5, .cloud-reader p { margin: 0; }
 .cloud-reader h3 { font: 1.5rem var(--nf-font-serif); }
 [data-testid="cloud-project-read"] { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--nf-space-4); }
+/* Leave room for the paused-sync warning without pushing map controls off screen. */
+[data-testid="cloud-project-read"]:has(> .notes-page--map) {
+  display: flex;
+  flex-direction: column;
+  height: var(--map-height, 100dvh);
+  gap: 0;
+}
 [data-testid="cloud-project-metadata"].cloud-reader { display: flex; flex-wrap: wrap; align-items: center; }
 .cloud-reader h3 { flex: 1 1 16rem; }
 .cloud-reader :is(.project-facts, form, [data-testid="cloud-project-empty"]) { flex-basis: 100%; }

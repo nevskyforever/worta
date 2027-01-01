@@ -849,14 +849,20 @@ function installSearchControl(payload) {
       resultsElement.appendChild(button);
     }
   };
+  const open = () => {
+    if (!payload.workspace) {
+      const controlBounds = control.getBoundingClientRect();
+      const editorBounds = mind.el.getBoundingClientRect();
+      panel.style.left = `${controlBounds.right - editorBounds.left + 8}px`;
+      panel.style.top = `${controlBounds.top - editorBounds.top - 7}px`;
+      panel.style.maxWidth = `${Math.max(220, editorBounds.right - controlBounds.right - 24)}px`;
+    }
+    panel.classList.add('open');
+    input.focus();
+  };
   const toggle = () => {
-    const controlBounds = control.getBoundingClientRect();
-    const editorBounds = mind.el.getBoundingClientRect();
-    panel.style.left = `${controlBounds.right - editorBounds.left + 8}px`;
-    panel.style.top = `${controlBounds.top - editorBounds.top - 7}px`;
-    panel.style.maxWidth = `${Math.max(220, editorBounds.right - controlBounds.right - 24)}px`;
-    panel.classList.toggle('open');
-    if (panel.classList.contains('open')) input.focus();
+    if (panel.classList.contains('open')) panel.classList.remove('open');
+    else open();
   };
   control.addEventListener('click', toggle);
   control.addEventListener('keydown', (event) => {
@@ -873,19 +879,64 @@ function installSearchControl(payload) {
     }
   });
   document.addEventListener('keydown', (event) => {
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
+    if (!panel.isConnected) return;
+    if (payload.workspace && event.key === 'Escape' && panel.classList.contains('open')) {
       event.preventDefault();
-      if (!panel.classList.contains('open')) {
-        const controlBounds = control.getBoundingClientRect();
-        const editorBounds = mind.el.getBoundingClientRect();
-        panel.style.left = `${controlBounds.right - editorBounds.left + 8}px`;
-        panel.style.top = `${controlBounds.top - editorBounds.top - 7}px`;
-        panel.style.maxWidth = `${Math.max(220, editorBounds.right - controlBounds.right - 24)}px`;
-        panel.classList.add('open');
-      }
-      input.focus();
+      panel.classList.remove('open');
+      control.focus();
+    } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
+      event.preventDefault();
+      open();
     }
   });
+}
+
+function installWorkspaceTools(payload) {
+  // Mind Elixir omits children on new leaves. Desktop requires an array
+  // on every topic, including those created with Tab or the node menu.
+  const newTopic = mind.generateNewObj.bind(mind);
+  mind.generateNewObj = () => ({ ...newTopic(), children: [] });
+
+  // Keep the node menu clear of the host controls even when the vendor
+  // positions it against a viewport edge.
+  const menu = mind.el.querySelector('.context-menu .menu-list');
+  if (menu) mind.bus.addListener('showContextMenu', () => {
+    const bounds = menu.getBoundingClientRect();
+    const style = document.documentElement.style;
+    const top = (parseFloat(style.getPropertyValue('--top')) || 8) + 60;
+    const bottom = (parseFloat(style.getPropertyValue('--bottom')) || 8) + (innerWidth < 600 ? 112 : 60);
+    menu.style.bottom = '';
+    menu.style.top = `${Math.max(top, Math.min(bounds.top, innerHeight - bottom - bounds.height))}px`;
+  });
+
+  // Keyboard activation in the toolbars must not also edit the selected node.
+  for (const toolbar of mind.el.querySelectorAll('.mind-elixir-toolbar')) {
+    toolbar.addEventListener('keydown', event => {
+      if (['Tab', 'Enter', ' '].includes(event.key)) event.stopPropagation();
+    });
+  }
+  for (const [id, label] of [
+    ['toCenter', payload.centerLabel],
+    ['zoomout', payload.zoomOutLabel],
+    ['zoomin', payload.zoomInLabel],
+    ['focusBranch', null],
+  ]) {
+    const control = mind.el.querySelector('#' + id);
+    if (!control) continue;
+    if (label) {
+      control.title = label;
+      control.setAttribute('aria-label', label);
+    }
+    control.tabIndex = 0;
+    control.setAttribute('role', 'button');
+    control.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        event.stopPropagation();
+        control.click();
+      }
+    });
+  }
 }
 
 function persistMap(finishEditing = false) {
@@ -985,6 +1036,7 @@ function initialize(payload) {
     saveTimer = null;
   }
   readOnly = Boolean(payload.readOnly);
+  document.documentElement.classList.toggle('map-workspace', Boolean(payload.workspace));
   document.documentElement.lang = payload.locale.replace('_', '-');
   document.getElementById('map').setAttribute('aria-label', payload.editorLabel);
   loadingElement.textContent = payload.loadingText;
@@ -1032,9 +1084,10 @@ function initialize(payload) {
   installFloatingItemControls(payload);
   const updateFocusButton = installBranchFocusControl(locale, payload.emptyStageMapText);
   if (payload.trackViewport) {
-    viewport = createMapViewport(mind, findAnyNodeData, updateFocusButton);
+    viewport = createMapViewport(mind, findAnyNodeData, updateFocusButton, payload.workspace);
   }
   installSearchControl(payload);
+  if (payload.workspace) installWorkspaceTools(payload);
   protectReadOnlyStageNodeMutations();
   protectReadOnlyStageConnections();
   markReadOnlyStageNodes();

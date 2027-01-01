@@ -6,6 +6,8 @@ import {
   addOutline,
   alertCircleOutline,
   arrowBackOutline,
+  closeOutline,
+  menuOutline,
   journalOutline,
   gitBranchOutline,
   searchOutline,
@@ -62,6 +64,10 @@ function restoredView(): WorkspaceView {
   return defaultView.value
 }
 const activeView = ref<WorkspaceView>(restoredView())
+const mapOpen = computed(() => activeView.value === 'mindmap' && !workspace.loading.value && !!workspace.mindMap.value)
+const menuOpen = ref(false)
+const menuLabel = computed(() => menuOpen.value ? t('Свернуть меню') : t('Развернуть меню'))
+const backLabel = computed(() => resourceHub() ? t('Вернуться к списку проектов') : t('Вернуться к проекту'))
 const search = ref('')
 const showArchived = ref(false)
 const editingNote = ref<ProjectNote | null>(null)
@@ -235,10 +241,16 @@ function leaveWorkspace(): void {
   )
 }
 
+function dismissWorkspace(): void {
+  if (menuOpen.value) menuOpen.value = false
+  else if (!mindMapEditor.value?.dismissInfo()) leaveWorkspace()
+}
+
 function handleEscape(event: KeyboardEvent): void {
-  if (event.key !== 'Escape') return
+  if (event.key !== 'Escape' || event.defaultPrevented) return
+  if (mapOpen.value && document.querySelector('dialog[open], ion-modal.show-modal')) return
   event.preventDefault()
-  leaveWorkspace()
+  dismissWorkspace()
 }
 
 watch(
@@ -262,6 +274,7 @@ if (searchResource) {
     if (!target || !['note', 'map'].includes(target.kind) || loading || closing || target.projectId !== projectId.value
       || (target.stageId ?? null) !== stageId.value || workspace.error.value) return
     searchResource.focus.value = null
+    menuOpen.value = false
     activeView.value = target.kind === 'map' ? 'mindmap' : 'notes'
     if (target.kind === 'map') {
       if (target.nodeId && pendingFocusNode.value === target.nodeId) mindMapEditor.value?.focusNode(target.nodeId)
@@ -291,6 +304,7 @@ if (searchResource) {
     })
   }, { immediate: true })
 }
+watch(mapOpen, () => { menuOpen.value = false })
 watch(activeView, (view) => {
   const hub = resourceHub()
   if (!hub) return
@@ -304,51 +318,60 @@ onBeforeUnmount(workspace.invalidate)
 </script>
 
 <template>
-  <component :is="cloud ? 'div' : IonPage">
+  <component :is="cloud ? 'div' : IonPage" :class="{ 'notes-page--map': mapOpen }">
     <component :is="cloud ? 'div' : IonContent" :fullscreen="true" class="notes-content">
-      <main class="notes-workspace" :class="{ 'notes-workspace--map': activeView === 'mindmap' }">
-        <button v-if="cloud" type="button" class="notes-back-link" @click="leaveWorkspace">
-          <IonIcon :icon="arrowBackOutline" aria-hidden="true" />
-          {{ cloud.fromHub ? t('Вернуться к списку проектов') : t('Вернуться к проекту') }}
-        </button>
-        <RouterLink v-else
-          class="notes-back-link"
-          :to="route.meta?.resourceHub ? { name: String(route.meta.resourceHub) } : { name: 'project-detail', params: { projectId } }"
-        >
-          <IonIcon :icon="arrowBackOutline" aria-hidden="true" />
-          {{ route.meta?.resourceHub ? t('Вернуться к списку проектов') : t('Вернуться к проекту') }}
-        </RouterLink>
+      <main class="notes-workspace" :class="{ 'notes-workspace--map': mapOpen, 'notes-workspace--menu': menuOpen }">
+        <div class="notes-location" :inert="menuOpen">
+          <button v-if="cloud" type="button" class="notes-back-link" :aria-label="backLabel" :title="backLabel" @click="leaveWorkspace">
+            <IonIcon :icon="arrowBackOutline" aria-hidden="true" />
+            <span v-if="!mapOpen">{{ backLabel }}</span>
+          </button>
+          <RouterLink v-else
+            class="notes-back-link"
+            :to="route.meta?.resourceHub ? { name: String(route.meta.resourceHub) } : { name: 'project-detail', params: { projectId } }"
+            :aria-label="backLabel"
+            :title="backLabel"
+          >
+            <IonIcon :icon="arrowBackOutline" aria-hidden="true" />
+            <span v-if="!mapOpen">{{ backLabel }}</span>
+          </RouterLink>
 
-        <header class="notes-header">
-          <div>
-            <p>{{ t('Рабочее пространство') }}</p>
-            <h1>{{ workspace.mindMap.value?.name || cloud?.name.value || t('Заметки проекта') }}</h1>
-          </div>
-          <label v-if="workspace.context.value.hasStages" class="stage-picker">
-            <span>{{ t('Область заметок') }}</span>
-            <select :value="stageId ?? ''" @change="selectStage">
-              <option value="">{{ t('Весь проект') }}</option>
-              <option v-for="stage in workspace.context.value.stages" :key="stage.id" :value="stage.id">
-                {{ stage.name }}
-              </option>
-            </select>
-          </label>
-        </header>
+          <header class="notes-header">
+            <div>
+              <p v-if="!mapOpen">{{ t('Рабочее пространство') }}</p>
+              <h1 :title="workspace.mindMap.value?.name">
+                {{ mapOpen && stageId ? t('Карта проекта') : workspace.mindMap.value?.name || cloud?.name.value || t('Заметки проекта') }}
+              </h1>
+            </div>
+            <label v-if="workspace.context.value.hasStages" class="stage-picker">
+              <span :class="{ 'visually-hidden': mapOpen }">{{ t('Область заметок') }}</span>
+              <select :value="stageId ?? ''" @change="selectStage">
+                <option value="">{{ t('Весь проект') }}</option>
+                <option v-for="stage in workspace.context.value.stages" :key="stage.id" :value="stage.id">
+                  {{ stage.name }}
+                </option>
+              </select>
+            </label>
+          </header>
+        </div>
 
-        <div class="workspace-tabs" role="tablist" :aria-label="t('Заметки и карта')">
+        <div class="workspace-tabs" :inert="menuOpen" :role="mapOpen ? 'group' : 'tablist'" :aria-label="t('Заметки и карта')">
           <button
             id="notes-tab"
             type="button"
-            role="tab"
-            :aria-selected="activeView === 'notes'"
-            aria-controls="notes-panel"
+            :role="mapOpen ? undefined : 'tab'"
+            :aria-selected="mapOpen ? undefined : activeView === 'notes'"
+            :title="t('Заметки')"
+            :aria-label="mapOpen ? t('Заметки') : undefined"
+            :aria-controls="mapOpen ? undefined : 'notes-panel'"
             @click="showNotes"
           >
             <IonIcon :icon="journalOutline" aria-hidden="true" />
-            {{ t('Заметки') }}
+            <template v-if="!mapOpen">{{ t('Заметки') }}</template>
             <span>{{ workspace.notes.value.length }}</span>
           </button>
           <button
+            v-show="!mapOpen"
             id="mindmap-tab"
             type="button"
             role="tab"
@@ -455,12 +478,14 @@ onBeforeUnmount(workspace.invalidate)
         <section
           v-else
           id="mindmap-panel"
-          role="tabpanel"
+          :role="mapOpen ? 'region' : 'tabpanel'"
           aria-labelledby="mindmap-tab"
           class="mindmap-panel"
+          :inert="menuOpen"
         >
           <MindMapEditor
             v-if="workspace.mindMap.value"
+            workspace
             :key="`${projectId}:${stageId ?? 'project'}`"
             ref="mindMapEditor"
             :map="workspace.mindMap.value"
@@ -470,10 +495,19 @@ onBeforeUnmount(workspace.invalidate)
             :persist="workspace.saveMindMap"
             :import-x-mind="workspace.importXMind"
             :focus-node-id="pendingFocusNode"
-            @escape="leaveWorkspace"
+            @escape="dismissWorkspace"
           />
-          <p v-else-if="cloud">{{ t('Нет данных') }}</p>
+          <p v-else>{{ t('Нет данных') }}</p>
         </section>
+
+        <div v-if="menuOpen" class="map-menu-backdrop" aria-hidden="true" @click="menuOpen = false" />
+        <button
+          v-if="mapOpen" type="button" class="map-menu-toggle"
+          :aria-label="menuLabel" :title="menuLabel" :aria-expanded="menuOpen"
+          @click="menuOpen = !menuOpen"
+        >
+          <IonIcon :icon="menuOpen ? closeOutline : menuOutline" aria-hidden="true" />
+        </button>
       </main>
     </component>
 
@@ -502,7 +536,9 @@ onBeforeUnmount(workspace.invalidate)
 .search-focus :deep(.note-card__checklist li) {
   overflow-wrap: anywhere;
 }
-div.notes-content:has(.notes-workspace--map) { height: 100dvh; }
+div.notes-page--map { min-height: 0; height: var(--map-height, 100dvh); }
+.notes-page--map .notes-content { height: 100%; }
+.notes-location { display: contents; }
 .notes-content {
   --background: var(--nf-color-canvas);
 }
@@ -513,16 +549,6 @@ div.notes-content:has(.notes-workspace--map) { height: 100dvh; }
   margin: 0 auto;
   padding: calc(var(--nf-space-6) + env(safe-area-inset-top)) clamp(1rem, 4vw, 4rem)
     calc(var(--nf-space-7) + env(safe-area-inset-bottom));
-}
-
-.notes-workspace--map {
-  display: flex;
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  padding: max(.75rem, env(safe-area-inset-top)) clamp(.75rem, 1.5vw, 1.5rem)
-    max(.75rem, env(safe-area-inset-bottom));
-  flex-direction: column;
 }
 
 button.notes-back-link { background: transparent; border: 0; font-size: inherit; }
@@ -566,53 +592,6 @@ button.notes-back-link { background: transparent; border: 0; font-size: inherit;
   letter-spacing: -0.04em;
   line-height: 1;
   overflow-wrap: anywhere;
-}
-
-.notes-workspace--map .notes-back-link {
-  min-height: 2.25rem;
-  margin-bottom: var(--nf-space-3);
-}
-
-.notes-workspace--map .notes-header h1 {
-  font-size: clamp(1.6rem, 2.8vw, 2.35rem);
-}
-
-.notes-workspace--map .workspace-tabs {
-  margin: var(--nf-space-3) 0;
-}
-
-.mindmap-panel {
-  min-width: 0;
-}
-
-.notes-workspace--map .mindmap-panel {
-  display: flex;
-  min-height: 0;
-  flex: 1 1 auto;
-}
-
-.notes-workspace--map :deep(.mindmap-editor) {
-  display: flex;
-  width: 100%;
-  min-height: 0;
-  height: 100%;
-  flex-direction: column;
-}
-
-.notes-workspace--map :deep(.mindmap-editor__toolbar) {
-  padding: var(--nf-space-2) var(--nf-space-3);
-}
-
-.notes-workspace--map :deep(.mindmap-editor__actions .nf-button) {
-  min-height: 2.35rem;
-  padding: .5rem .75rem;
-  font-size: .8rem;
-}
-
-.notes-workspace--map :deep(.mindmap-editor__frame) {
-  min-height: 0;
-  height: 100%;
-  flex: 1 1 auto;
 }
 
 .stage-picker {
@@ -795,14 +774,136 @@ button.notes-back-link { background: transparent; border: 0; font-size: inherit;
   .workspace-tabs button {
     justify-content: center;
   }
+}
 
-  .notes-workspace--map :deep(.mindmap-editor__toolbar) {
-    align-items: stretch;
-    flex-direction: column;
-  }
+/* The iframe fills the workspace. Only the individual control groups sit above it. */
+.notes-workspace--map {
+  --map-gap: clamp(.5rem, 1.3vw, 1rem);
+  --map-shadow: 0 2px 12px rgb(0 0 0 / 12%), 0 0 0 1px rgb(0 0 0 / 6%);
+  --map-left: max(var(--map-gap), env(safe-area-inset-left));
+  --map-right: max(var(--map-gap), env(safe-area-inset-right));
+  --map-bottom: max(var(--map-gap), env(safe-area-inset-bottom));
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  align-content: start;
+  align-items: center;
+  gap: var(--nf-space-2);
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  padding: max(var(--map-gap), env(safe-area-inset-top)) var(--map-right) var(--map-bottom) var(--map-left);
+}
 
-  .notes-workspace--map :deep(.mindmap-editor__actions) {
-    flex-wrap: wrap;
-  }
+.notes-workspace--map .mindmap-panel { display: contents; }
+
+.notes-workspace--map .notes-location,
+.notes-workspace--map .workspace-tabs,
+.map-menu-toggle {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0;
+  padding: .25rem;
+  border: none;
+  border-radius: var(--nf-radius-lg);
+  background: var(--nf-color-surface-raised);
+  color: var(--nf-color-text);
+  box-shadow: var(--map-shadow);
+}
+
+.notes-workspace--map .notes-location {
+  min-width: 0;
+  max-width: min(100%, 18rem);
+  padding-right: .875rem;
+}
+
+.notes-workspace--map .notes-back-link,
+.notes-workspace--map .workspace-tabs button,
+.map-menu-toggle {
+  justify-content: center;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  margin: 0;
+  padding: 0;
+  color: var(--nf-color-text);
+  font-size: 1.25rem;
+  cursor: pointer;
+}
+
+.map-menu-toggle {
+  display: var(--map-menu-display, none);
+  width: 3.25rem;
+  height: 3.25rem;
+}
+
+.map-menu-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: rgb(0 0 0 / 25%);
+  border: none;
+}
+
+.map-menu-toggle[aria-expanded=true] { z-index: 2; }
+.notes-workspace--menu .workspace-tabs,
+.notes-workspace--menu :deep(.mindmap-editor__actions) { visibility: hidden; }
+
+.map-menu-toggle:hover,
+.notes-workspace--map .notes-back-link:hover,
+.notes-workspace--map .workspace-tabs button:hover {
+  color: var(--nf-color-primary);
+  background: var(--nf-color-primary-soft);
+}
+
+.notes-workspace--map .notes-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: .125rem;
+}
+
+.notes-workspace--map .notes-header h1 {
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: normal;
+}
+
+.notes-workspace--map .stage-picker {
+  min-width: 0;
+  position: relative;
+}
+.notes-workspace--map .stage-picker select {
+  min-height: 0;
+  height: 2.75rem;
+  margin-top: -1.5rem;
+  min-width: 0;
+  width: 100%;
+  padding: 1.5rem 0 0;
+  background: transparent;
+  text-overflow: ellipsis;
+  border: 0;
+  color: var(--nf-color-text-muted);
+  font-size: .8125rem;
+  font-weight: 400;
+  cursor: pointer;
+}
+
+@media (max-width: 39.99rem) {
+  .notes-workspace--map { column-gap: .375rem; }
+  .notes-workspace--map .workspace-tabs button span { display: none; }
+  .notes-workspace--map .notes-location { padding-right: .5rem; }
+}
+
+@media (min-width: 48rem) {
+  .notes-workspace--map .notes-location { max-width: min(18rem, 50vw - 8rem); }
 }
 </style>

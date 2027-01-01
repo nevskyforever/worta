@@ -403,23 +403,25 @@ TRANSLATION_OVERRIDES = {
         "Прикрепить к узлу карты": "Attach to map node",
         "Выберите родительский узел карты": "Select the parent map node",
         MINDMAP_HELP_SOURCE: """<html><body>
-<h2>Project and Stage Maps</h2>
-<p>Every project and stage has its own independent idea map. Select the project or stage on the “Projects” tab and click “Map” in the action panel. The editor opens in a separate window; the root node is named after the project or stage when the map is first opened.</p>
+<h2>Maps of projects and sources</h2>
+<p>Choose a project in Maps. Open the map here or in a separate window. The map fills the window with the controls floating above it. The root node starts with the project or source name.</p>
 <ul>
+<li>The back arrow returns to the project or project list. The menu button opens the main navigation over the map.</li>
+<li>Use the list below the title to select the entire project or a stage. The general project lists sources instead of stages. The notebook button opens Notes. The app remembers the selected tab.</li>
 <li>Double-click a node or press Space to edit its text. Tab adds a child node, Enter adds a sibling, and Delete removes the selected node.</li>
-<li>“Free node” creates a first-level node outside automatic layout; its children look like second-level nodes. Regular shortcuts, the context menu, links, and Summary all work. The context menu or drag-and-drop can detach a regular branch with all its children or attach a free branch to a map node. Notes also support editing, deletion, links, and Tab for a nearby note.</li>
-<li>Nodes can be dragged. The context menu adds, links, moves, and groups nodes, while the built-in toolbar controls zoom and centering.</li>
-<li>The focus mode button on the bottom toolbar displays the selected first-level branch separately. Press it again to return to the combined map.</li>
+<li>A free node is a first-level node outside the automatic layout. Its children look like second-level nodes. Shortcuts, menus, links, and Summary are available. Use the context menu or drag and drop to detach a branch with all its children or attach it to a node. You can edit, delete, and link notes. Tab creates a note nearby.</li>
+<li>Nodes can be dragged. The context menu adds, links, moves, and groups nodes, while the bottom toolbar controls zoom and centering.</li>
+<li>The focus mode button on the bottom toolbar displays the selected first-level branch separately. Press it again to return to the whole map.</li>
 <li>The search icon on the top toolbar or Ctrl+F (Command+F on macOS) searches regular and free nodes as well as notes. Select a result to expand its branch, select the item, and center it on the map.</li>
-<li>Changes are saved automatically with the project data. The “Save” button and closing the window also store the map’s current state.</li>
-<li>The Export button saves the current map as PNG, SVG or JSON. PNG and SVG are suitable for viewing and sharing, while JSON stores the editable map structure.</li>
-<li>In the edit window for a staged project, you can enable “Combine stage maps in the project map”. Each stage will then appear in the combined map as a separate first-level branch under its current name.</li>
-<li>Branch content is synchronized both ways: changes in the combined map are saved to the individual stage maps, and changes to an individual map appear the next time the combined map is opened. The project’s own nodes are preserved.</li>
-<li>Renaming, adding, deleting, and reordering stages is automatically reflected in the combined map. Turning off combining only hides the generated branches and does not delete stage maps.</li>
-<li>A completed stage is marked with ✅ in the combined map. Its existing map and its branch in the combined map are read-only. If no stage map was created, the “Map” button shows a message, and the combined map displays the same explanation in the bottom status area rather than as a separate node. A completed project map is also read-only.</li>
+<li>Maps save automatically. To save manually, click “Save map” at the top. Check the save status at the bottom.</li>
+<li>In Desktop, use the paperclip button to open an XMind file. If it contains several sheets, select one. Importing replaces the current map structure.</li>
+<li>Enable the option to combine stage maps in the project settings. Each stage or source appears as a separate first-level branch in the combined map.</li>
+<li>Branch content is synchronized both ways. Changes in the combined map are saved to the individual stage maps, and changes to an individual map appear the next time the combined map is opened. The project’s own nodes are preserved.</li>
+<li>The combined map reflects additions, renaming, removal, and reordering of stages. Turning off this option hides the branches and keeps the stage maps.</li>
+<li>A ✅ marks a completed stage. Its branch and map are read-only, as is the map of a completed project. Click the “i” at the bottom for details about the combined map, including notices for completed stages without a saved map.</li>
 <li>Deleting a project or stage also deletes its map. When a staged project is converted to a regular project, maps belonging to the removed stages are not merged into the parent map.</li>
 </ul>
-<p>The editor and its resources are bundled with the application, so an internet connection is not required to use the map.</p>
+<p>Maps work offline in Desktop. Web needs a server connection to load and save maps.</p>
 </body></html>""",
         "Редактор карты": "Map editor",
         "Выберите узел: Tab — дочерний, Enter — соседний, F2 — изменить, Delete — удалить. Карта сохраняется автоматически.": "Select a node: Tab — child, Enter — sibling, F2 — edit, Delete — delete. The map is saved automatically.",
@@ -785,23 +787,25 @@ TRANSLATION_OVERRIDES = {
         "Прикрепить к узлу карты": "Adjuntar al nodo del mapa",
         "Выберите родительский узел карты": "Seleccione el nodo principal del mapa",
         MINDMAP_HELP_SOURCE: """<html><body>
-<h2>Mapas de proyectos y etapas</h2>
-<p>Cada proyecto y cada etapa tiene su propio mapa de ideas independiente. Seleccione el proyecto o la etapa en la pestaña «Proyectos» y pulse «Mapa» en el panel de acciones. El editor se abre en una ventana separada; al abrir el mapa por primera vez, el nodo raíz recibe el nombre del proyecto o de la etapa.</p>
+<h2>Mapas de proyectos y fuentes.</h2>
+<p>Elija un proyecto en «Mapas». Abra el mapa aquí o en una ventana aparte. El mapa ocupa toda la ventana y los controles flotan sobre él. El nodo raíz recibe inicialmente el nombre del proyecto o de la fuente.</p>
 <ul>
+<li>La flecha vuelve al proyecto o a la lista de proyectos. El botón de menú abre la navegación principal sobre el mapa.</li>
+<li>Elija el proyecto completo o una etapa en la lista bajo el título. En el proyecto general se muestran las fuentes en lugar de las etapas. El botón con el cuaderno abre las notas. La aplicación recuerda la pestaña seleccionada.</li>
 <li>Haga doble clic en un nodo o pulse la barra espaciadora para editar el texto. Tab añade un nodo hijo, Intro añade un nodo hermano y Supr elimina el nodo seleccionado.</li>
-<li>«Nodo libre» crea un nodo de primer nivel fuera de la distribución automática; sus hijos parecen nodos de segundo nivel. Funcionan los atajos, el menú contextual, los enlaces y Resumen. El menú contextual o arrastrar y soltar permite separar una rama con sus hijos o adjuntar una rama libre a un nodo del mapa. Las notas admiten edición, eliminación, enlaces y Tab para crear otra cercana.</li>
-<li>Los nodos se pueden arrastrar. El menú contextual permite añadir, vincular, mover y agrupar nodos, mientras que la barra integrada controla el zoom y el centrado.</li>
-<li>El botón de modo de enfoque de la barra inferior muestra por separado la rama de primer nivel seleccionada. Púlselo de nuevo para volver al mapa combinado.</li>
-<li>El icono de búsqueda o Ctrl+F (Command+F en macOS) busca nodos normales y libres, así como notas. Elija un resultado para desplegar su rama, seleccionar el elemento y centrarlo en el mapa.</li>
-<li>Los cambios se guardan automáticamente con los datos del proyecto. El botón «Guardar» y el cierre de la ventana también almacenan el estado actual del mapa.</li>
-<li>El botón Exportar guarda el mapa actual como PNG, SVG o JSON. PNG y SVG son adecuados para ver y compartir, mientras que JSON almacena la estructura del mapa editable.</li>
-<li>En la ventana de edición de un proyecto con etapas puede activar «Combinar mapas de etapas». Cada etapa aparecerá en el mapa combinado como una rama independiente de primer nivel con su nombre actual.</li>
-<li>El contenido de las ramas se sincroniza en ambos sentidos: los cambios del mapa combinado se guardan en los mapas individuales de las etapas, y los cambios de un mapa individual aparecen la próxima vez que se abre el mapa combinado. Los nodos propios del proyecto se conservan.</li>
-<li>Los cambios de nombre, la adición, la eliminación y la reordenación de las etapas se reflejan automáticamente en el mapa combinado. Desactivar la combinación solo oculta las ramas generadas y no elimina los mapas de las etapas.</li>
-<li>Una etapa finalizada se marca con ✅ en el mapa combinado. Su mapa existente y su rama en el mapa combinado son de solo lectura. Si no se creó un mapa para la etapa, el botón «Mapa» muestra un mensaje y el mapa combinado presenta la misma explicación en la zona de estado inferior, no como un nodo separado. El mapa de un proyecto finalizado también es de solo lectura.</li>
+<li>Un nodo libre es un nodo de primer nivel que queda fuera de la distribución automática. Sus hijos aparecen como nodos de segundo nivel. Dispone de atajos, menús, enlaces y «Resumen». Use el menú o arrastre una rama para separarla con todos sus hijos o adjuntarla a un nodo. Puede editar, eliminar y vincular notas. Tab crea una nota al lado.</li>
+<li>Los nodos se pueden arrastrar. El menú contextual permite añadir, vincular, mover y agrupar nodos, mientras que la barra inferior controla el zoom y el centrado.</li>
+<li>El botón de enfoque de la barra inferior muestra solo la rama de primer nivel seleccionada. Púlselo de nuevo para ver todo el mapa.</li>
+<li>El icono de búsqueda de la barra superior o Ctrl+F (Command+F en macOS) busca nodos normales y libres, así como notas. Elija un resultado para desplegar su rama, seleccionar el elemento y centrarlo en el mapa.</li>
+<li>El mapa se guarda automáticamente. Para guardarlo manualmente, pulse «Guardar mapa» arriba. El estado del guardado aparece abajo.</li>
+<li>En Desktop, pulse el clip para abrir un archivo XMind. Si contiene varias hojas, elija una. La importación sustituye la estructura actual del mapa.</li>
+<li>Active la opción de combinar los mapas de las etapas en los ajustes del proyecto. Cada etapa o fuente aparecerá en el mapa combinado como una rama de primer nivel.</li>
+<li>El contenido de las ramas se sincroniza en ambos sentidos. Los cambios del mapa combinado se guardan en los mapas individuales de las etapas, y los cambios de un mapa individual aparecen la próxima vez que se abre el mapa combinado. Los nodos propios del proyecto se conservan.</li>
+<li>El mapa combinado refleja los cambios de nombre, la adición, la eliminación y la reordenación de las etapas. Al desactivar la combinación se ocultan las ramas y se conservan los mapas de las etapas.</li>
+<li>El símbolo ✅ indica una etapa finalizada. Su rama y su mapa son de solo lectura, al igual que el mapa de un proyecto finalizado. Pulse la «i» de abajo para ver información del mapa combinado, incluidos los avisos sobre etapas finalizadas sin mapa guardado.</li>
 <li>Al eliminar un proyecto o una etapa también se elimina su mapa. Al convertir un proyecto con etapas en un proyecto normal, los mapas de las etapas eliminadas no se fusionan con el mapa principal.</li>
 </ul>
-<p>El editor y sus recursos se incluyen en la aplicación, por lo que no se necesita conexión a internet para utilizar el mapa.</p>
+<p>En Desktop puede usar los mapas sin conexión. En Web necesita conexión al servidor para cargar y guardar mapas.</p>
 </body></html>""",
         "Редактор карты": "Editor de mapas",
         "Выберите узел: Tab — дочерний, Enter — соседний, F2 — изменить, Delete — удалить. Карта сохраняется автоматически.": "Seleccione un nodo: Tab — hijo, Intro — hermano, F2 — editar, Supr — eliminar. El mapa se guarda automáticamente.",
@@ -1168,23 +1172,25 @@ TRANSLATION_OVERRIDES = {
         "Прикрепить к узлу карты": "An Kartenknoten anhängen",
         "Выберите родительский узел карты": "Übergeordneten Kartenknoten auswählen",
         MINDMAP_HELP_SOURCE: """<html><body>
-<h2>Projekt- und Etappenkarten</h2>
-<p>Jedes Projekt und jede Etappe besitzt eine eigene Ideenkarte. Wählen Sie das Projekt oder die Etappe auf der Registerkarte „Projekte“ aus und klicken Sie im Aktionsbereich auf „Karte“. Der Editor wird in einem separaten Fenster geöffnet; beim ersten Öffnen erhält der Wurzelknoten den Namen des Projekts oder der Etappe.</p>
+<h2>Karten von Projekten und Quellen</h2>
+<p>Wählen Sie unter „Karten“ ein Projekt aus. Öffnen Sie die Karte hier oder in einem eigenen Fenster. Sie füllt das Fenster aus, die Bedienelemente liegen darüber. Der Wurzelknoten trägt zunächst den Namen des Projekts oder der Quelle.</p>
 <ul>
+<li>Der Pfeil führt zum Projekt oder zur Projektliste zurück. Die Menütaste blendet die Hauptnavigation über der Karte ein.</li>
+<li>Wählen Sie unter dem Titel das gesamte Projekt oder eine Etappe aus. Im allgemeinen Projekt stehen dort Quellen statt Etappen. Das Notizbuchsymbol öffnet die Notizen. Die App merkt sich die ausgewählte Registerkarte.</li>
 <li>Doppelklicken Sie auf einen Knoten oder drücken Sie die Leertaste, um den Text zu bearbeiten. Tab fügt einen untergeordneten Knoten hinzu, die Eingabetaste einen gleichgeordneten Knoten und Entf löscht den ausgewählten Knoten.</li>
-<li>„Freier Knoten“ erstellt einen Knoten erster Ebene außerhalb der automatischen Anordnung; seine Kinder sehen wie Knoten zweiter Ebene aus. Kürzel, Kontextmenü, Verknüpfungen und Zusammenfassung funktionieren wie gewohnt. Per Kontextmenü oder Drag-and-drop lässt sich ein Zweig samt Kindern abtrennen oder ein freier Zweig an einen Kartenknoten anhängen. Notizen unterstützen ebenfalls Bearbeitung, Löschen, Verknüpfungen und Tab.</li>
-<li>Knoten können gezogen werden. Über das Kontextmenü lassen sich Knoten hinzufügen, verknüpfen, verschieben und gruppieren; die integrierte Werkzeugleiste steuert Zoom und Zentrierung.</li>
+<li>Ein freier Knoten der ersten Ebene liegt außerhalb der automatischen Anordnung. Seine Unterknoten erscheinen auf der zweiten Ebene. Tastenkürzel, Menü, Links und „Zusammenfassung“ sind verfügbar. Per Menü oder Drag-and-drop können Sie einen Zweig samt Unterknoten abtrennen oder an einen Knoten anhängen. Notizen lassen sich bearbeiten, löschen und verknüpfen. Tab erstellt daneben eine neue Notiz.</li>
+<li>Knoten können gezogen werden. Über das Kontextmenü lassen sich Knoten hinzufügen, verknüpfen, verschieben und gruppieren. Mit der unteren Leiste können Sie zoomen und die Karte zentrieren.</li>
 <li>Die Schaltfläche für den Fokusmodus in der unteren Werkzeugleiste zeigt den ausgewählten Zweig der ersten Ebene separat an. Ein erneuter Klick kehrt zur Gesamtkarte zurück.</li>
-<li>Das Suchsymbol oder Strg+F (Command+F unter macOS) durchsucht normale und freie Knoten sowie Notizen. Wählen Sie ein Ergebnis, um den Zweig zu öffnen, das Element auszuwählen und es in der Karte zu zentrieren.</li>
-<li>Änderungen werden automatisch mit den Projektdaten gespeichert. Auch die Schaltfläche „Speichern“ und das Schließen des Fensters sichern den aktuellen Stand der Karte.</li>
-<li>Die Schaltfläche „Exportieren“ speichert die aktuelle Karte als PNG, SVG oder JSON. PNG und SVG eignen sich zum Anzeigen und Teilen, während JSON die bearbeitbare Kartenstruktur speichert.</li>
-<li>Im Bearbeitungsfenster eines Etappenprojekts können Sie „Etappenkarten zusammenführen“ aktivieren. Jede Etappe erscheint dann in der Gesamtkarte als eigener Zweig der ersten Ebene unter ihrem aktuellen Namen.</li>
+<li>Das Suchsymbol oben oder Strg+F (Command+F unter macOS) durchsucht normale und freie Knoten sowie Notizen. Wählen Sie ein Ergebnis, um den Zweig zu öffnen, das Element auszuwählen und es in der Karte zu zentrieren.</li>
+<li>Die Karte wird automatisch gespeichert. Zum manuellen Speichern wählen Sie oben „Karte speichern“. Unten sehen Sie den Speicherstatus.</li>
+<li>In Desktop öffnen Sie über die Büroklammer eine XMind-Datei. Enthält sie mehrere Blätter, wählen Sie eines aus. Der Import ersetzt die aktuelle Kartenstruktur.</li>
+<li>Aktivieren Sie in den Projekteinstellungen „Karten der Etappen zusammenführen“. Jede Etappe oder Quelle erscheint in der Gesamtkarte als eigener Zweig der ersten Ebene.</li>
 <li>Der Inhalt der Zweige wird in beide Richtungen synchronisiert: Änderungen in der Gesamtkarte werden in den einzelnen Etappenkarten gespeichert, und Änderungen an einer einzelnen Karte erscheinen beim nächsten Öffnen der Gesamtkarte. Projekteigene Knoten bleiben erhalten.</li>
-<li>Das Umbenennen, Hinzufügen, Löschen und Neuanordnen von Etappen wird automatisch in der Gesamtkarte berücksichtigt. Wenn die Zusammenführung deaktiviert wird, werden nur die erzeugten Zweige ausgeblendet; die Etappenkarten werden nicht gelöscht.</li>
-<li>Eine abgeschlossene Etappe wird in der Gesamtkarte mit ✅ gekennzeichnet. Ihre vorhandene Karte und ihr Zweig in der Gesamtkarte sind schreibgeschützt. Wenn keine Etappenkarte erstellt wurde, zeigt die Schaltfläche „Karte“ eine Meldung an; in der Gesamtkarte erscheint derselbe Hinweis unten im Statusbereich und nicht als eigener Knoten. Die Karte eines abgeschlossenen Projekts ist ebenfalls schreibgeschützt.</li>
+<li>Die Gesamtkarte übernimmt das Hinzufügen, Umbenennen, Entfernen und Umordnen von Etappen. Wenn Sie die Zusammenführung ausschalten, verschwinden die Zweige und die Etappenkarten bleiben erhalten.</li>
+<li>Ein ✅ kennzeichnet eine abgeschlossene Etappe. Ihr Zweig und ihre Karte sind ebenso schreibgeschützt wie die Karte eines abgeschlossenen Projekts. Das „i“ unten zeigt Hinweise zur Gesamtkarte, auch wenn zu einer abgeschlossenen Etappe keine Karte gespeichert wurde.</li>
 <li>Beim Löschen eines Projekts oder einer Etappe wird auch die zugehörige Karte gelöscht. Wird ein Etappenprojekt in ein normales Projekt umgewandelt, werden die Karten der entfernten Etappen nicht mit der übergeordneten Karte zusammengeführt.</li>
 </ul>
-<p>Der Editor und seine Ressourcen sind in der Anwendung enthalten; für die Nutzung der Karte ist daher keine Internetverbindung erforderlich.</p>
+<p>In Desktop funktionieren Karten offline. In Web ist zum Laden und Speichern eine Verbindung zum Server erforderlich.</p>
 </body></html>""",
         "Редактор карты": "Karteneditor",
         "Выберите узел: Tab — дочерний, Enter — соседний, F2 — изменить, Delete — удалить. Карта сохраняется автоматически.": "Wählen Sie einen Knoten: Tab — untergeordnet, Eingabetaste — gleichgeordnet, F2 — bearbeiten, Entf — löschen. Die Karte wird automatisch gespeichert.",
@@ -1552,23 +1558,25 @@ TRANSLATION_OVERRIDES = {
         "Прикрепить к узлу карты": "Rattacher au nœud de la carte",
         "Выберите родительский узел карты": "Sélectionnez le nœud parent de la carte",
         MINDMAP_HELP_SOURCE: """<html><body>
-<h2>Cartes des projets et des étapes</h2>
-<p>Chaque projet et chaque étape possède sa propre carte d’idées indépendante. Sélectionnez le projet ou l’étape dans l’onglet « Projets », puis cliquez sur « Carte » dans le panneau d’actions. L’éditeur s’ouvre dans une fenêtre séparée ; lors de la première ouverture, le nœud racine reçoit le nom du projet ou de l’étape.</p>
+<h2>Cartes des projets et des sources</h2>
+<p>Dans « Cartes », choisissez un projet. Ouvrez la carte ici ou dans une fenêtre séparée. Elle occupe toute la fenêtre et les commandes flottent au-dessus. Le nœud racine prend d’abord le nom du projet ou de la source.</p>
 <ul>
+<li>La flèche ramène au projet ou à la liste des projets. Le bouton de menu affiche la navigation principale par-dessus la carte.</li>
+<li>Dans la liste sous le titre, choisissez tout le projet ou une étape. Le projet général affiche des sources à la place des étapes. L’icône du carnet ouvre les notes. L’application mémorise l’onglet sélectionné.</li>
 <li>Double-cliquez sur un nœud ou appuyez sur la barre d’espace pour modifier son texte. Tab ajoute un nœud enfant, Entrée ajoute un nœud voisin et Suppr efface le nœud sélectionné.</li>
-<li>« Nœud libre » crée un nœud de premier niveau hors de la disposition automatique ; ses enfants ressemblent aux nœuds de second niveau. Les raccourcis, le menu contextuel, les liens et le résumé fonctionnent normalement. Le menu contextuel ou le glisser-déposer permet de détacher une branche avec ses enfants ou de rattacher une branche libre à un nœud de la carte. Les notes acceptent aussi édition, suppression, liens et Tab.</li>
-<li>Les nœuds peuvent être déplacés. Le menu contextuel permet d’ajouter, de relier, de déplacer et de regrouper les nœuds, tandis que la barre intégrée contrôle le zoom et le centrage.</li>
-<li>Le bouton du mode focus dans la barre inférieure affiche séparément la branche de premier niveau sélectionnée. Appuyez à nouveau dessus pour revenir à la carte globale.</li>
-<li>L’icône de recherche ou Ctrl+F (Command+F sous macOS) recherche les nœuds ordinaires et libres ainsi que les notes. Choisissez un résultat pour développer sa branche, sélectionner l’élément et le centrer dans la carte.</li>
-<li>Les modifications sont enregistrées automatiquement avec les données du projet. Le bouton « Enregistrer » et la fermeture de la fenêtre sauvegardent également l’état actuel de la carte.</li>
-<li>Le bouton Exporter enregistre la carte actuelle au format PNG, SVG ou JSON. PNG et SVG conviennent à la visualisation et au partage, tandis que JSON stocke la structure de la carte modifiable.</li>
-<li>Dans la fenêtre de modification d’un projet à étapes, vous pouvez activer « Regrouper les cartes des étapes ». Chaque étape apparaît alors dans la carte globale sous la forme d’une branche distincte de premier niveau portant son nom actuel.</li>
-<li>Le contenu des branches est synchronisé dans les deux sens : les modifications de la carte globale sont enregistrées dans les cartes individuelles des étapes, et celles d’une carte individuelle apparaissent à la prochaine ouverture de la carte globale. Les nœuds propres au projet sont conservés.</li>
-<li>Le renommage, l’ajout, la suppression et la réorganisation des étapes sont automatiquement répercutés dans la carte globale. La désactivation du regroupement masque uniquement les branches générées et ne supprime pas les cartes des étapes.</li>
-<li>Une étape terminée est signalée par ✅ dans la carte globale. Sa carte existante et sa branche dans la carte globale sont en lecture seule. Si aucune carte n’a été créée pour l’étape, le bouton « Carte » affiche un message et la carte globale présente la même explication dans la zone d’état inférieure, et non sous forme de nœud distinct. La carte d’un projet terminé est également en lecture seule.</li>
+<li>Un nœud libre de premier niveau échappe au placement automatique. Ses enfants apparaissent au deuxième niveau. Les raccourcis, le menu, les liens et « Annoter » restent disponibles. Le menu ou le glisser-déposer permet de détacher une branche avec tous ses enfants ou de la rattacher à un nœud. Vous pouvez modifier, supprimer ou relier des notes. Tab crée une note à côté.</li>
+<li>Les nœuds peuvent être déplacés. Le menu contextuel permet d’ajouter, de relier, de déplacer et de regrouper les nœuds, tandis que la barre du bas permet de régler le zoom et de recentrer la carte.</li>
+<li>Le mode « Cibler » de la barre du bas affiche uniquement la branche de premier niveau sélectionnée. Appuyez à nouveau sur le bouton pour voir toute la carte.</li>
+<li>L’icône de recherche en haut ou Ctrl+F (Command+F sous macOS) recherche les nœuds ordinaires et libres ainsi que les notes. Choisissez un résultat pour développer sa branche, sélectionner l’élément et le centrer dans la carte.</li>
+<li>La carte s’enregistre automatiquement. Pour l’enregistrer manuellement, appuyez sur « Enregistrer la carte » en haut. L’état de l’enregistrement s’affiche en bas.</li>
+<li>Dans Desktop, appuyez sur le trombone pour ouvrir un fichier XMind. Si le fichier contient plusieurs feuilles, choisissez-en une. L’importation remplace la structure actuelle de la carte.</li>
+<li>Activez la fusion des cartes des étapes dans les paramètres du projet. Chaque étape ou source apparaît sur la carte globale sous forme de branche de premier niveau.</li>
+<li>Le contenu des branches est synchronisé dans les deux sens. Les modifications de la carte globale sont enregistrées dans les cartes individuelles des étapes, et celles d’une carte individuelle apparaissent à la prochaine ouverture de la carte globale. Les nœuds propres au projet sont conservés.</li>
+<li>La carte globale tient compte de l’ajout, du renommage, de la suppression et de l’ordre des étapes. Désactiver la fusion masque les branches et conserve les cartes des étapes.</li>
+<li>Le symbole ✅ signale une étape terminée. Sa branche et sa carte sont en lecture seule, tout comme la carte d’un projet terminé. Appuyez sur le « i » en bas pour obtenir des précisions sur la carte globale, notamment si une étape terminée n’a pas de carte enregistrée.</li>
 <li>La suppression d’un projet ou d’une étape supprime aussi sa carte. Lorsqu’un projet à étapes est converti en projet standard, les cartes des étapes supprimées ne sont pas fusionnées avec la carte parente.</li>
 </ul>
-<p>L’éditeur et ses ressources sont intégrés à l’application ; aucune connexion à internet n’est donc nécessaire pour utiliser la carte.</p>
+<p>Dans Desktop, les cartes fonctionnent hors ligne. Dans Web, une connexion au serveur est nécessaire pour les charger et les enregistrer.</p>
 </body></html>""",
         "Редактор карты": "Éditeur de cartes",
         "Выберите узел: Tab — дочерний, Enter — соседний, F2 — изменить, Delete — удалить. Карта сохраняется автоматически.": "Sélectionnez un nœud : Tab — enfant, Entrée — voisin, F2 — modifier, Suppr — supprimer. La carte est enregistrée automatiquement.",
@@ -1935,23 +1943,25 @@ TRANSLATION_OVERRIDES = {
         "Прикрепить к узлу карты": "Anexar ao nó do mapa",
         "Выберите родительский узел карты": "Selecione o nó pai do mapa",
         MINDMAP_HELP_SOURCE: """<html><body>
-<h2>Mapas de projetos e etapas</h2>
-<p>Cada projeto e cada etapa possui seu próprio mapa de ideias independente. Selecione o projeto ou a etapa na aba “Projetos” e clique em “Mapa” no painel de ações. O editor abre em uma janela separada; na primeira abertura, o nó raiz recebe o nome do projeto ou da etapa.</p>
+<h2>Mapas de projetos e fontes</h2>
+<p>Em “Mapas”, escolha um projeto. Abra o mapa aqui ou em uma janela separada. Ele ocupa toda a janela, com os controles flutuando sobre o mapa. O nó raiz recebe o nome do projeto ou da fonte na primeira abertura.</p>
 <ul>
+<li>A seta volta ao projeto ou à lista de projetos. O botão de menu abre a navegação principal sobre o mapa.</li>
+<li>Na lista abaixo do título, escolha o projeto inteiro ou uma etapa. No projeto geral, a lista mostra fontes em vez de etapas. O ícone de caderno abre as notas. O aplicativo lembra a aba selecionada.</li>
 <li>Clique duas vezes em um nó ou pressione a barra de espaço para editar o texto. Tab adiciona um nó filho, Enter adiciona um nó irmão e Delete exclui o nó selecionado.</li>
-<li>“Nó livre” cria um nó de primeiro nível fora do layout automático; seus filhos parecem nós de segundo nível. Atalhos, menu de contexto, links e Resumo funcionam normalmente. O menu de contexto ou arrastar e soltar permite desanexar uma ramificação com os filhos ou anexar uma ramificação livre a um nó do mapa. As notas também aceitam edição, exclusão, links e Tab.</li>
-<li>Os nós podem ser arrastados. O menu de contexto permite adicionar, vincular, mover e agrupar nós, enquanto a barra integrada controla o zoom e a centralização.</li>
-<li>O botão do modo de foco na barra inferior exibe separadamente a ramificação de primeiro nível selecionada. Pressione-o novamente para voltar ao mapa combinado.</li>
-<li>O ícone de pesquisa ou Ctrl+F (Command+F no macOS) pesquisa nós regulares e livres, além de notas. Selecione um resultado para expandir a ramificação, selecionar o item e centralizá-lo no mapa.</li>
-<li>As alterações são salvas automaticamente com os dados do projeto. O botão “Salvar” e o fechamento da janela também armazenam o estado atual do mapa.</li>
-<li>O botão Exportar salva o mapa atual como PNG, SVG ou JSON. PNG e SVG são adequados para visualização e compartilhamento, enquanto JSON armazena a estrutura editável do mapa.</li>
-<li>Na janela de edição de um projeto com etapas, você pode ativar “Combinar mapas das etapas”. Cada etapa será exibida no mapa combinado como uma ramificação separada de primeiro nível com seu nome atual.</li>
-<li>O conteúdo das ramificações é sincronizado nos dois sentidos: as alterações no mapa combinado são salvas nos mapas individuais das etapas, e as alterações em um mapa individual aparecem na próxima vez que o mapa combinado for aberto. Os nós próprios do projeto são preservados.</li>
-<li>Renomear, adicionar, excluir e reordenar etapas é refletido automaticamente no mapa combinado. Desativar a combinação apenas oculta as ramificações geradas e não exclui os mapas das etapas.</li>
-<li>Uma etapa concluída é marcada com ✅ no mapa combinado. O mapa existente e a ramificação dessa etapa no mapa combinado são somente leitura. Se nenhum mapa da etapa tiver sido criado, o botão “Mapa” exibirá uma mensagem e o mapa combinado mostrará a mesma explicação na área de status inferior, não como um nó separado. O mapa de um projeto concluído também é somente leitura.</li>
+<li>Um nó livre de primeiro nível fica fora do layout automático. Seus filhos aparecem no segundo nível. Atalhos, menu, links e “Resumo” ficam disponíveis. Use o menu ou arraste uma ramificação para separá-la com todos os filhos ou anexá-la a um nó. Você pode editar, excluir e vincular notas. Tab cria uma nota ao lado.</li>
+<li>Os nós podem ser arrastados. O menu de contexto permite adicionar, vincular, mover e agrupar nós, enquanto a barra inferior controla o zoom e a centralização.</li>
+<li>O botão do modo de foco na barra inferior exibe apenas a ramificação de primeiro nível selecionada. Toque nele novamente para ver o mapa inteiro.</li>
+<li>O ícone de pesquisa na parte superior ou Ctrl+F (Command+F no macOS) pesquisa nós regulares e livres, além de notas. Selecione um resultado para expandir a ramificação, selecionar o item e centralizá-lo no mapa.</li>
+<li>O mapa é salvo automaticamente. Para salvar manualmente, toque em “Salvar mapa” na parte superior. Confira o status na parte inferior.</li>
+<li>No Desktop, use o clipe para abrir um arquivo XMind. Se houver várias folhas, escolha uma. A importação substitui a estrutura atual do mapa.</li>
+<li>Ative a combinação dos mapas das etapas nas configurações do projeto. Cada etapa ou fonte aparece no mapa combinado como uma ramificação de primeiro nível.</li>
+<li>O conteúdo das ramificações é sincronizado nos dois sentidos. As alterações no mapa combinado são salvas nos mapas individuais das etapas, e as alterações em um mapa individual aparecem na próxima vez que o mapa combinado for aberto. Os nós próprios do projeto são preservados.</li>
+<li>O mapa combinado reflete a inclusão, a renomeação, a exclusão e a ordem das etapas. Desativar a combinação oculta as ramificações e mantém os mapas das etapas.</li>
+<li>O símbolo ✅ indica uma etapa concluída. A ramificação e o mapa dessa etapa são somente leitura, assim como o mapa de um projeto concluído. Toque no “i” na parte inferior para ver detalhes do mapa combinado, incluindo avisos de etapas concluídas sem mapa salvo.</li>
 <li>Ao excluir um projeto ou uma etapa, seu mapa também é excluído. Ao converter um projeto com etapas em um projeto normal, os mapas das etapas removidas não são mesclados com o mapa principal.</li>
 </ul>
-<p>O editor e seus recursos estão incluídos no aplicativo, portanto não é necessária uma conexão com a internet para usar o mapa.</p>
+<p>No Desktop, os mapas funcionam sem internet. Na Web, é preciso ter conexão com o servidor para carregar e salvar mapas.</p>
 </body></html>""",
         "Редактор карты": "Editor de mapas",
         "Выберите узел: Tab — дочерний, Enter — соседний, F2 — изменить, Delete — удалить. Карта сохраняется автоматически.": "Selecione um nó: Tab — filho, Enter — irmão, F2 — editar, Delete — excluir. O mapa é salvo automaticamente.",
@@ -2187,7 +2197,6 @@ _MANUAL_ORDER_TRANSLATIONS = {
 for _language, _translation in _MANUAL_ORDER_TRANSLATIONS.items():
     TRANSLATION_OVERRIDES[_language]["Свободный порядок"] = _translation
     TRANSLATION_OVERRIDES[_language].pop(_HELP_ARTICLE_SOURCES["project_list"], None)
-    TRANSLATION_OVERRIDES[_language].pop(MINDMAP_HELP_SOURCE, None)
 
 _MOVE_TO_FOLDER_TRANSLATIONS = {
     "en": "Move to folder",

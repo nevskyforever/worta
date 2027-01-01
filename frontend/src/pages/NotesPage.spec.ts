@@ -183,26 +183,40 @@ describe('NotesPage', () => {
     wrapper.unmount()
   })
 
-  it('gives the active map a full-height workspace', async () => {
+  it('keeps the active map mounted behind navigation and information, then restores notes', async () => {
+    vi.mocked(notesApi.mindMap).mockResolvedValue(mindMapFixture({ combined: true, has_empty_completed_stage_map: true }))
     const wrapper = mount(NotesPage, {
+      attachTo: document.body,
       global: {
         plugins: [createPinia()],
-        stubs: {
-          IonIcon: true,
-          IonSpinner: true,
-          RouterLink: { template: '<a><slot /></a>' },
-          MindMapEditor: true,
-          NoteEditorDialog: true,
-        },
+        stubs: { IonIcon: true, IonSpinner: true, RouterLink: { template: '<a><slot /></a>' }, NoteEditorDialog: true },
       },
     })
-    await flushPromises()
-
-    await wrapper.get('#mindmap-tab').trigger('click')
-
-    expect(wrapper.get('.notes-workspace').classes()).toContain('notes-workspace--map')
-    expect(wrapper.find('.mindmap-panel').exists()).toBe(true)
-    wrapper.unmount()
+    try {
+      await flushPromises()
+      await wrapper.get('#mindmap-tab').trigger('click')
+      const frame = wrapper.get('.mindmap-panel iframe').element
+      expect(wrapper.get('.notes-workspace').classes()).toContain('notes-workspace--map')
+      expect(wrapper.get('.notes-back-link').attributes('aria-label')).toBe('Вернуться к проекту')
+      expect(wrapper.get('[aria-label="Сохранить карту"]').attributes('disabled')).toBeDefined()
+      expect(wrapper.get('.mindmap-editor__notices').isVisible()).toBe(false)
+      await wrapper.get('.mindmap-editor__info').trigger('click')
+      expect(wrapper.get('.mindmap-editor__notices').isVisible()).toBe(true)
+      await wrapper.get('.map-menu-toggle').trigger('click')
+      expect(wrapper.get('.map-menu-toggle').attributes('aria-expanded')).toBe('true')
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      await flushPromises()
+      expect(wrapper.get('.map-menu-toggle').attributes('aria-expanded')).toBe('false')
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      await flushPromises()
+      expect(wrapper.get('.mindmap-editor__notices').isVisible()).toBe(false)
+      expect(pushRoute).not.toHaveBeenCalled()
+      expect(wrapper.get('.mindmap-panel iframe').element).toBe(frame)
+      await wrapper.get('#notes-tab').trigger('click')
+      expect(wrapper.find('.notes-workspace--map').exists()).toBe(false)
+      expect(wrapper.find('.map-menu-toggle').exists()).toBe(false)
+      expect(wrapper.get('#notes-panel').text()).toContain('Первая встреча')
+    } finally { wrapper.unmount() }
   })
 
   it('does not reopen the editor until the previous Ionic overlay has dismissed', async () => {

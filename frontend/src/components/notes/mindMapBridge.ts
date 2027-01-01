@@ -20,6 +20,10 @@ export function safeCloudMapDisplay(data: JsonObject): JsonObject {
 export interface MindMapInitialization {
   data: JsonObject | null
   trackViewport: boolean
+  workspace?: boolean
+  centerLabel: string
+  zoomInLabel: string
+  zoomOutLabel: string
   editorLabel: string
   emptyStageMapText: string
   floatingNodeName: string

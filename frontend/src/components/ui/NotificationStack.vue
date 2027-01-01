@@ -104,6 +104,12 @@ const labels = computed<Record<NotificationKind, string>>(() => ({
   right: auto;
 }
 
+:global(body:has(.notes-workspace--map) .notification-stack) {
+  top: calc(max(1rem, env(safe-area-inset-top)) + 4rem);
+  right: max(1rem, env(safe-area-inset-right));
+  left: auto;
+}
+
 .notification {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
