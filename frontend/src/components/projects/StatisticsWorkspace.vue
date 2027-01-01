@@ -222,11 +222,14 @@ function signed(value: number) {
 }
 .statistics-workspace:has(.summary):has(.history-table-wrap) { container-name: activity-pair; }
 .workspace-columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
-.statistics-panel { container-type: inline-size; min-width: 0; }
+.statistics-panel { min-width: 0; }
+/* Size containment on either column prevents it from sharing the parent grid's
+   rows. Measure the contents inside the two subgrids instead. */
+.statistics-heading, .summary { container-type: inline-size; }
 @container activity-pair (min-width: 59rem) {
   .workspace-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .statistics-panel { display: flex; flex-direction: column; }
-  .summary { flex: 1; }
+  .statistics-panel > .summary { flex: 1; padding: 1rem; }
   @supports (grid-template-rows: subgrid) {
     .workspace-columns { row-gap: 0; }
     .workspace-columns > .statistics-panel, .workspace-columns > :slotted(.progress-workspace) {
@@ -303,7 +306,7 @@ summary { color: var(--nf-color-primary); font-size: .9rem; font-weight: 600; cu
 }
 @container (max-width: 53rem) {
   .overview { padding-bottom: .85rem; }
-  .groups { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem 1.5rem; padding-top: .85rem; }
+  .groups { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; padding-top: .85rem; }
   .metric-group:last-child { grid-column: 1 / -1; padding-top: .85rem; border-top: 1px solid var(--rule); }
   .metric-group:last-child dl { display: grid; grid-template-columns: .75fr 1.3fr 1fr; gap: 1rem; }
   .metric-group:last-child dl > div { flex-direction: column; gap: .25rem; padding: 0; border: 0; }
@@ -311,7 +314,8 @@ summary { color: var(--nf-color-primary); font-size: .9rem; font-weight: 600; cu
   .overview > div { padding-inline-end: .65rem; }
   .overview > div + div { padding-inline-start: .65rem; }
   .overview > div:last-child { padding-inline-end: 0; }
-  .metric-group dl > div { padding-block: .4rem; }
+  .metric-group dt { font-size: .8125rem; }
+  .metric-group dl > div { gap: .5rem; padding-block: .4rem; }
 }
 @container (max-width: 40rem) {
   .overview { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.1rem 0; }
@@ -319,8 +323,10 @@ summary { color: var(--nf-color-primary); font-size: .9rem; font-weight: 600; cu
   .overview > div:nth-child(even) { padding-inline-end: 0; }
 }
 @container (max-width: 32rem) {
-  .statistics-heading { align-items: stretch; flex-direction: column; }
+  .statistics-entity { width: 100%; }
   .statistics-entity select { flex: 1; width: auto; }
+}
+@container (max-width: 26rem) {
   .groups, .metric-group:last-child dl { display: block; }
   .metric-group + .metric-group { margin-top: 1.15rem; padding-top: 1.15rem; border-top: 1px solid var(--rule); }
   .metric-group dl > div, .metric-group:last-child dl > div { flex-direction: row; gap: .75rem; padding-block: .32rem; border: 0; }

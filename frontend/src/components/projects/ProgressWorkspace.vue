@@ -279,7 +279,6 @@ watch(
 
 <style scoped>
 .progress-workspace {
-  container-type: inline-size;
   display: flex; flex-direction: column; min-width: 0;
   color: var(--nf-color-text);
   font-variant-numeric: tabular-nums;
@@ -287,7 +286,7 @@ watch(
 }
 h2 { margin: 0; font-size: 1.3rem; font-weight: 650; }
 .progress-workspace > :is(h2, .history-heading) { margin-bottom: .65rem; }
-.progress-body { display: flex; flex-direction: column; min-width: 0; }
+.progress-body { container-type: inline-size; display: flex; flex-direction: column; min-width: 0; }
 .progress-entry-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; align-items: start; }
 .progress-entry-form, .entry-summary, .history-table-wrap {
   border: 1px solid var(--nf-color-border); border-radius: var(--nf-radius-md); background: var(--nf-color-surface);
@@ -332,18 +331,21 @@ h2 { margin: 0; font-size: 1.3rem; font-weight: 650; }
 .progress-entry-layout + .history-heading { margin: .85rem 0 .45rem; }
 .history-intro:has(.progress-feedback) { margin-bottom: .5rem; }
 .history-heading span { color: var(--nf-color-text-muted); font-size: .8125rem; }
-.history-table-wrap { max-height: min(21rem, 48vh); overflow: auto; overscroll-behavior: contain; }
+.history-table-wrap {
+  max-height: min(21rem, 48vh); overflow: auto; overscroll-behavior: contain;
+  scroll-padding-block-start: 1.8rem;
+}
 @container activity-pair (min-width: 59rem) {
   .progress-body { flex: 1; }
   /* The metrics size the shared row. Only the list inside it scrolls. */
-  .history-table-wrap { flex: 1 1 0; height: 0; min-height: min(12rem, 40vh); max-height: none; }
+  .history-table-wrap { flex: 1 1 0; min-height: min(12rem, 40vh); max-height: none; }
 }
 .history-table {
   width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0;
   font-size: .875rem; line-height: 1.35;
 }
 .history-table th, .history-table td {
-  padding: .05rem .75rem; text-align: end; vertical-align: middle;
+  padding: .08rem .75rem; text-align: end; vertical-align: middle;
   border-bottom: 1px solid color-mix(in srgb, var(--nf-color-border) 52%, transparent);
 }
 .history-table th {
