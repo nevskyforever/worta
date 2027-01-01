@@ -31,6 +31,7 @@ assert support.is_dir()
 (support / 'main-window.json').write_text('{}')
 db = sqlite3.connect(data / 'nfprogress.db')
 document = Path(db.execute('SELECT external_path FROM document_bindings').fetchone()[0])
+binding = db.execute('SELECT id FROM document_bindings').fetchone()[0]
 db.close()
 assert document.is_relative_to(run / 'documents')
 assert document.read_bytes() == b'original'
@@ -38,6 +39,7 @@ document.write_bytes(b'preview')
 (run / 'link').symlink_to(home / 'untouched', target_is_directory=True)
 (run / 'documents' / 'read-only').mkdir(mode=0o500)
 record = {
+    'binding': binding,
     'run': str(run), 'support': str(support), 'config': config, 'mode': run.stat().st_mode & 0o777,
     'args': sys.argv[1:], 'cwd': os.getcwd(), 'leader': os.getpid() == os.getpgrp(),
     'env': {k: os.environ[k] for k in os.environ if k.startswith(('CARGO_', 'NFPROGRESS_', 'VITE_', 'WORTA_', 'TAURI_'))},
@@ -106,13 +108,67 @@ def _finish(process: subprocess.Popen, code: int) -> str:
     return stdout + stderr
 
 
-def _assert_clean(home: Path) -> None:
+def _assert_clean(home: Path, *, has_profile: bool = False) -> None:
     runs = home / 'Documents' / 'nfprogress' / 'test-runs'
     support = home / 'Library' / 'Application Support'
     assert list(runs.iterdir()) == [runs / 'worta-existing']
-    assert list(support.iterdir()) == [support / 'app.nfprogress.tracker']
+    expected = {support / 'app.nfprogress.tracker'}
+    if has_profile:
+        expected.add(support / 'nfprogress')
+    assert set(support.iterdir()) == expected
     assert (home / 'untouched' / 'keep').is_file()
     assert (home / 'original.docx').read_bytes() == b'original'
+
+
+@pytest.mark.parametrize('keep_legacy', [True, False])
+def test_preview_uses_migrated_profile_even_with_old_documents_copy(home: Path, keep_legacy: bool) -> None:
+    legacy = home / 'Documents' / 'nfprogress' / 'nfprogress.db'
+    stable = home / 'Library' / 'Application Support' / 'nfprogress' / 'stable'
+    stable.mkdir(parents=True)
+    original = legacy.read_bytes()
+    source = legacy.rename(stable / 'nfprogress.db')
+    if keep_legacy:
+        legacy.write_bytes(original)
+    with closing(sqlite3.connect(source)) as db, db:
+        db.execute("UPDATE document_bindings SET id='current'")
+    migrated = source.read_bytes()
+    _finish(_start(home, 'success'), 0)
+    assert json.loads((home / 'record.json').read_text())['binding'] == 'current'
+    assert source.read_bytes() == migrated
+    assert (legacy.read_bytes() if legacy.exists() else None) == (original if keep_legacy else None)
+    _assert_clean(home, has_profile=True)
+
+
+def test_preview_uses_documents_before_stable_migration_even_if_beta_exists(home: Path) -> None:
+    beta = home / 'Library' / 'Application Support' / 'nfprogress' / 'beta-6'
+    beta.mkdir(parents=True)
+    (beta / 'nfprogress.db').write_bytes(b'unrelated beta')
+    _finish(_start(home, 'success'), 0)
+    assert json.loads((home / 'record.json').read_text())['binding'] == 'one'
+    assert not (beta.parent / 'stable').exists()
+    _assert_clean(home, has_profile=True)
+
+
+@pytest.mark.parametrize('invalid', ['missing-db', 'empty-db', 'db-link', 'profile-link', 'file'])
+def test_invalid_stable_profile_never_falls_back_to_documents(home: Path, invalid: str) -> None:
+    legacy = home / 'Documents' / 'nfprogress' / 'nfprogress.db'
+    original = legacy.read_bytes()
+    stable = home / 'Library' / 'Application Support' / 'nfprogress' / 'stable'
+    stable.parent.mkdir()
+    if invalid == 'profile-link':
+        stable.symlink_to(legacy.parent, target_is_directory=True)
+    elif invalid == 'file':
+        stable.touch()
+    else:
+        stable.mkdir()
+        if invalid == 'empty-db':
+            (stable / 'nfprogress.db').touch()
+        elif invalid == 'db-link':
+            (stable / 'nfprogress.db').symlink_to(legacy)
+    _finish(_start(home, 'success'), 1)
+    assert not (home / 'record.json').exists()
+    assert legacy.read_bytes() == original
+    _assert_clean(home, has_profile=True)
 
 
 def test_fresh_isolated_profile_on_each_launch(home: Path) -> None:

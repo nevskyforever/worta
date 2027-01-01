@@ -6,6 +6,7 @@ import secrets
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -15,6 +16,36 @@ from datetime import datetime
 from pathlib import Path
 
 from .desktop_preview_data import prepare_data
+
+
+def _profile_directory(path: Path) -> bool:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISDIR(info.st_mode):
+        raise RuntimeError('Недопустимый каталог профиля worta.')
+    return True
+
+
+def _source_database(legacy: Path, support: Path) -> Path:
+    # As in macos_profile::prepare, an existing stable profile is authoritative.
+    # Never substitute an older Documents copy if the current one is damaged.
+    stable = support / 'stable'
+    if _profile_directory(support) and _profile_directory(stable):
+        profile = stable
+    elif _profile_directory(legacy):
+        profile = legacy
+    else:
+        raise RuntimeError('Исходная база worta не найдена.')
+    source = profile / 'nfprogress.db'
+    try:
+        info = source.lstat()
+    except FileNotFoundError:
+        raise RuntimeError('Исходная база worta не найдена.') from None
+    if not stat.S_ISREG(info.st_mode) or info.st_size == 0:
+        raise RuntimeError('Исходная база worta недоступна.')
+    return source
 
 
 def _configuration(frontend: Path, run: Path, identifier: str, label: str) -> Path:
@@ -141,9 +172,8 @@ class _Preview:
         frontend = Path(__file__).resolve().parents[2] / 'frontend'
         home = Path.home()
         profiles = home / 'Documents' / 'nfprogress'
-        source = profiles / 'nfprogress.db'
-        if not source.is_file():
-            raise RuntimeError('Исходная база worta не найдена.')
+        support = home / 'Library' / 'Application Support'
+        source = _source_database(profiles, support / 'nfprogress')
         label = secrets.token_hex(8)
         name = f'worta-{datetime.now():%Y%m%d-%H%M%S}-{label}'
         identifier = f'app.nfprogress.tracker.test.run{label}'
@@ -153,7 +183,7 @@ class _Preview:
             database = data / 'nfprogress.db'
             if not database.is_file() or database.resolve() != database or not database.stat().st_size:
                 raise RuntimeError('Тестовая база worta недоступна.')
-            with self.directory(home / 'Library' / 'Application Support', identifier):
+            with self.directory(support, identifier):
                 if self.interrupted:
                     return 128 + self.interrupted
                 config = _configuration(frontend, run, identifier, label)
