@@ -232,8 +232,13 @@ function signed(value: number) {
   .statistics-panel > .summary { flex: 1; padding: 1rem; }
   @supports (grid-template-rows: subgrid) {
     .workspace-columns { row-gap: 0; }
-    .workspace-columns > .statistics-panel, .workspace-columns > :slotted(.progress-workspace) {
-      display: grid; grid-row: span 2; grid-template-rows: subgrid; grid-template-columns: minmax(0, 1fr);
+    /* Scope the pair on the parent. A mounted slot can lack Vue's slot
+       attribute when the layout changes during a style-only update. */
+    .workspace-columns > :deep(.progress-workspace), .workspace-columns > .statistics-panel {
+      display: grid; grid-row: 1 / 3; grid-template-rows: subgrid; grid-template-columns: minmax(0, 1fr);
+    }
+    .workspace-columns > :deep(.progress-workspace > :first-child), .statistics-heading {
+      align-self: first baseline;
     }
   }
 }
