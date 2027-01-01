@@ -6421,14 +6421,7 @@ fn add_progress_sqlite(
     }
     let local_day = day.filter(|_| !handled);
     let rewards = if let Some(day) = &local_day {
-        daily_goals::record_from_storage(
-            &tx,
-            &project_id,
-            stage_id.as_deref(),
-            day,
-            &now,
-            delta,
-        )?
+        daily_goals::record_from_storage(&tx, &project_id, stage_id.as_deref(), day, &now, delta)?
     } else {
         Vec::new()
     };
