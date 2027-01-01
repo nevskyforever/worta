@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { IonIcon } from '@ionic/vue'
-import { pencilOutline, statsChartOutline } from 'ionicons/icons'
+import { pencilOutline } from 'ionicons/icons'
 import GameArt from '../game/GameArt.vue'
 import StreakBadge from './StreakBadge.vue'
 import GlobalStreakDialog from './GlobalStreakDialog.vue'
@@ -41,9 +41,7 @@ watch(streak, value => { if (!value) showStreak.value = false })
         <span v-if="!phone" class="streak-caption">{{ t('Текущий писательский день') }}</span>
         <span class="streak-title">{{ t('Написано сегодня') }}</span>
       </span>
-      <strong aria-live="polite">{{ locale.formatNumber(symbols, 0) }} {{ locale.formatUnit('symbols', symbols) }}
-        <IonIcon v-if="!phone" :icon="statsChartOutline" aria-hidden="true" />
-      </strong>
+      <strong aria-live="polite">{{ locale.formatNumber(symbols, 0) }} {{ locale.formatUnit('symbols', symbols) }}</strong>
     </button>
 
     <button v-if="streak" type="button" class="workspace-summary workspace-summary--streak"
@@ -96,7 +94,6 @@ watch(streak, value => { if (!value) showStreak.value = false })
 .workspace-summaries:not(.phone) .workspace-summary:only-of-type { grid-column: 1 / -1; }
 .workspace-summary--today { border-left-color: var(--nf-color-success); }
 .workspace-summary--today:is(:hover, :focus-visible) { border-color: var(--nf-color-success); }
-.workspace-summary--today strong ion-icon { vertical-align: -.1em; margin-inline-start: .25rem; font-size: .82em; }
 .workspace-summary--streak:is(:hover, :focus-visible) { border-color: var(--nf-color-accent); }
 .streak-caption, .streak-title { display: block; }
 
