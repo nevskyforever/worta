@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, ref } from 'vue'
 import { routeLocationKey, routerKey } from 'vue-router'
 import { ApiError } from '@/api/client'
+import { useLocaleStore } from '@/stores/locale'
 import { useMotionStore } from '@/stores/motion'
 import { useNotificationsStore } from '@/stores/notifications'
 import ProgressWorkspace from '@/components/projects/ProgressWorkspace.vue'
@@ -507,6 +508,41 @@ function webProgressView(cursor: number, entries: typeof confirmedEntry[], metho
     progress: [{ project_id: 'project', stage_id: null, base_total: '100.000000', event_id: String(cursor), entries }],
   }
 }
+
+it('shows the confirmed completion day separately from the deadline and the latest Web update', async () => {
+  const pinia = createPinia()
+  const locale = useLocaleStore(pinia)
+  locale.language = 'ru'
+  const read = webProgressView(12, [confirmedEntry])
+  const session = {
+    status: 'unlocked', onRevoked: () => () => {},
+    readCloudProject: async () => ({
+      ...read,
+      metadata: { ...read.metadata, status: 'завершен', deadline: '2026-12-01' },
+      completedAt: '2026-11-24T11:00:00.000000Z',
+      planHead: { header: { updated_at: '2026-11-28T15:00:00Z' } },
+    }),
+    materialCapabilities: async () => ({}), progressWriteReady: async () => false,
+  }
+  const wrapper = mount(BrowserCloudProjectRead, {
+    props: { session: session as unknown as BrowserCloudAccountSession, workspace: true,
+      projectId: 'project', section: 'project', autoOpenRecovery: true },
+    global: { plugins: [pinia] },
+  })
+  try {
+    await flushPromises()
+    const dates = wrapper.get('.fact-dates')
+    const localDate = new Intl.DateTimeFormat('ru', { day: 'numeric', month: 'short', year: 'numeric' })
+    expect(dates.findAll('strong').map(item => item.text())).toEqual([
+      locale.formatDate('2026-12-01'), localDate.format(new Date('2026-11-24T11:00:00Z')),
+    ])
+    expect(wrapper.get('.history-delete').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('.workspace-columns .history-table').text()).toContain('+20')
+    expect(wrapper.findAll('.workspace-columns [data-metric]')).toHaveLength(13)
+    expect(wrapper.find('.workspace-columns .timeline-layout').exists()).toBe(false)
+    expect(wrapper.find('.statistics-workspace > .timeline-layout').exists()).toBe(true)
+  } finally { wrapper.unmount() }
+})
 
 it('notifies once on a confirmed Web entry and removal, with rejected removal shown only in the form', async () => {
   const pinia = createPinia()

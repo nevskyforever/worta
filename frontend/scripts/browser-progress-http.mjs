@@ -240,11 +240,37 @@ try {
   assert.equal(await stats.locator('.modes button').last().getAttribute('aria-pressed'), 'true')
   await stats.locator('.modes button').first().click()
   assert.ok(await writer.locator('.history-table tbody tr').count() > 0)
+  // Compare the visible card edges, not just the stretched grid tracks.
+  const viewport = page.viewportSize()
+  await page.evaluate(async () => {
+    await import('/src/theme/tokens.css')
+    await import('/src/theme/global.css')
+  })
+  await page.setViewportSize({ width: 1120, height: 760 })
+  const cardEdges = () => stats.evaluate(section => {
+    const edges = selector => {
+      const { top, bottom, left, right, width } = section.querySelector(selector).getBoundingClientRect()
+      return { top, bottom, left, right, width }
+    }
+    return {
+      history: edges('.progress-body'), table: edges('.history-table-wrap'),
+      summary: edges('.summary'), chart: edges('.timeline-layout'),
+    }
+  })
+  const wide = await cardEdges()
+  assert.ok(wide.history.right < wide.summary.left)
+  assert.ok(Math.abs(wide.history.width - wide.summary.width) <= 1)
+  assert.ok(Math.abs(wide.history.top - wide.summary.top) <= 1)
+  assert.ok(Math.abs(wide.table.bottom - wide.summary.bottom) <= 1)
+  assert.ok(wide.chart.top > wide.summary.bottom)
+  await page.setViewportSize({ width: 390, height: 760 })
+  const narrow = await cardEdges()
+  assert.ok(narrow.table.bottom < narrow.summary.top)
+  assert.ok(narrow.summary.bottom < narrow.chart.top)
+  if (viewport) await page.setViewportSize(viewport)
   if (process.env.WORTA_TEST_SCREENSHOTS && fixture.stageId) {
     await page.setViewportSize({width: 1088, height: 2850})
     await page.evaluate(async () => {
-      await import('/src/theme/tokens.css')
-      await import('/src/theme/global.css')
       document.documentElement.dataset.theme = 'dark'
     })
     await page.locator('.timeline-layout').scrollIntoViewIfNeeded()

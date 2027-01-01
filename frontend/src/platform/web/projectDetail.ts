@@ -74,6 +74,7 @@ export function projectDetail(snapshot: Snapshot, webCreated: boolean, now = new
       parent_project_id: parent, status,
       created_at: typeof data.created_at === 'string' ? data.created_at : null,
       updated_at: typeof data.updated_at === 'string' ? data.updated_at : null,
+      completed_at: status === 'завершен' && typeof data.completed_at === 'string' ? data.completed_at : null,
       progress: progressPercentage({goal, infinite, total}), remaining: remainingToGoal({goal, infinite, total}),
       personal_goal: daily, added_today: added, plan_daily_goal: plan, planning_date: day,
       activity_today: unknown.includes(id) ? undefined : stages.length
@@ -82,7 +83,7 @@ export function projectDetail(snapshot: Snapshot, webCreated: boolean, now = new
       today_goal: target,
       work_method: data.work_method === 'sync' || data.work_method === 'app' ? data.work_method : 'manual',
       streak_enabled: data.streak_enabled === true, streak_length: streak?.length ?? 0, max_streak: streak?.max_length ?? 0, streak_status: streak?.status ?? null, auto_freeze: data.auto_freeze === true,
-      notes_updated_at: null, mindmap_updated_at: null, completed_at: null, project_notes: [], mindmap: null,
+      notes_updated_at: null, mindmap_updated_at: null, project_notes: [], mindmap: null,
       combine_stage_mindmaps: data.combine_stage_mindmaps === true, cover_image: null, folder_id: null, sync_available: false,
     }
   }

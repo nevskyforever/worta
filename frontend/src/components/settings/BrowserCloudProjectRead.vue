@@ -332,7 +332,8 @@ function displayWebProject(read: BrowserCloudProjectRead) {
     documentEvents: Object.fromEntries(materials.heads.filter(head => head.entity_type === 'document')
       .map(head => [head.entity_id, head.event_id])),
     maps: materials.maps, games: read.games ?? [], progress, accountGame: read.game?.state ?? null,
-    project: { ...metadata, id: read.projectId, created_at: read.createdAt ?? null, updated_at: read.planHead?.header.updated_at ?? null, payload: {} } }
+    project: { ...metadata, id: read.projectId, created_at: read.createdAt ?? null,
+      updated_at: read.planHead?.header.updated_at ?? null, payload: { completed_at: read.completedAt ?? null } } }
   if (!stages.some(stage => stage.id === selectedStage.value)) selectedStage.value = null
 }
 const accountGame = computed(() => {
@@ -1424,16 +1425,17 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
             @save="exportProgress($event, 'download', detail.project.name)"
             :allow-add="writable.stage && (!result?.nativeBootstrap || !!result.structure)"
             @add="result ? editWebStage() : editStage(true)" @open="changeStage($event.id)" />
-          <ProgressWorkspace v-if="progressEntity && (progressChain || !detail.unknown.includes(progressEntity.id))"
-            v-model="progressSelection" :key="entity.id" :project="detail.project" :activity-threshold="threshold"
-            :busy="progressSaving || publishing" :submitting="progressSaving && !removingProgress" :fixed-stage-id="selectedStage" :text-symbols="textSymbols" :read-only="!canWriteProgress"
-            :error="progressSaveFailed ? t('Не удалось сохранить изменения.') : null"
-            @record="saveProgress(progressChain, {total: $event.new_total, edited_symbols: $event.edited_symbols})"
-            @remove="progressChain && saveProgress(progressChain, { remove: $event })" />
-          <p v-else-if="progressSaveFailed" role="alert">{{ t('Не удалось сохранить изменения.') }}</p>
+          <StatisticsWorkspace v-model:entity-id="statsId" :statistics="statistics"
+            :project="detail.project" :fixed-stage-id="selectedStage">
+            <ProgressWorkspace v-if="progressEntity && (progressChain || !detail.unknown.includes(progressEntity.id))"
+              v-model="progressSelection" :key="entity.id" :project="detail.project" :activity-threshold="threshold"
+              :busy="progressSaving || publishing" :submitting="progressSaving && !removingProgress" :fixed-stage-id="selectedStage" :text-symbols="textSymbols" :read-only="!canWriteProgress"
+              :error="progressSaveFailed ? t('Не удалось сохранить изменения.') : null"
+              @record="saveProgress(progressChain, {total: $event.new_total, edited_symbols: $event.edited_symbols})"
+              @remove="progressChain && saveProgress(progressChain, { remove: $event })" />
+            <p v-else-if="progressSaveFailed" role="alert">{{ t('Не удалось сохранить изменения.') }}</p>
+          </StatisticsWorkspace>
         </div>
-        <StatisticsWorkspace v-if="statistics || (!selectedStage && detail.project.stages.length)" v-model:entity-id="statsId" :statistics="statistics"
-          :project="detail.project" :fixed-stage-id="selectedStage" />
       </div>
       </template>
       <template v-if="(!workspace && showProject) || panel === 'game'" >

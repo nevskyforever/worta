@@ -794,19 +794,6 @@ onBeforeUnmount(() => {
             @sync="synchronizeStage"
             @sort="saveStageSort"
           />
-          <ProgressWorkspace
-            v-model="selectedEntityId"
-            :activity-threshold="threshold"
-            :project="project"
-            :busy="store.detailBusy || progressDeleteRunning"
-            :submitting="store.detailOperation === 'record-progress'"
-            :syncs="syncSummaries"
-            :text-symbols="textSymbols"
-            :error="feedbackArea === 'progress' ? store.detailActionError : null"
-            :fixed-stage-id="isStageDetail ? detailEntity.id : null"
-            @record="recordProgress"
-            @remove="deleteProgress"
-          />
           <StatisticsWorkspace
             v-model:entity-id="statisticsEntityId"
             :statistics="store.statistics"
@@ -815,7 +802,21 @@ onBeforeUnmount(() => {
             :error="store.statisticsError"
             :fixed-stage-id="isStageDetail ? detailEntity.id : null"
             @retry="refreshStatistics"
-          />
+          >
+            <ProgressWorkspace
+              v-model="selectedEntityId"
+              :activity-threshold="threshold"
+              :project="project"
+              :busy="store.detailBusy || progressDeleteRunning"
+              :submitting="store.detailOperation === 'record-progress'"
+              :syncs="syncSummaries"
+              :text-symbols="textSymbols"
+              :error="feedbackArea === 'progress' ? store.detailActionError : null"
+              :fixed-stage-id="isStageDetail ? detailEntity.id : null"
+              @record="recordProgress"
+              @remove="deleteProgress"
+            />
+          </StatisticsWorkspace>
         </article>
       </div>
     </IonContent>

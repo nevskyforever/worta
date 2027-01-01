@@ -175,6 +175,7 @@ export interface BrowserCloudProjectRead {
   readonly blockedGroups?: readonly SyncGroup[]
   readonly resourceDates?: ReturnType<typeof resourceDates>
   readonly createdAt?: string
+  readonly completedAt?: string
   readonly updatedAt?: string
   readonly catalogEpoch?: number
   readonly catalog?: WebCatalog
@@ -202,6 +203,19 @@ export interface BrowserCloudProjectRead {
   readonly writerAuthorized: false
 }
 function fail(code: string): never { throw new BrowserCloudReadError(code) }
+
+// Metadata v1/v2 has no completion field. Only a verified change of status
+// dates the action. An already completed import or a merge cannot date it.
+function projectCompletionTime(history: readonly ProjectMetadataEvent[]): string | undefined {
+  for (let i = history.length - 1; i > 0; i--) {
+    const { header, metadata } = history[i]!
+    const previous = history[i - 1]!
+    if (metadata?.status !== 'завершен' || header.operation !== 'update'
+      || header.parent_event_ids[0] !== previous.header.event_id) return undefined
+    const from = previous.metadata?.status
+    if (from === 'активен' || from === 'active' || from === 'в архиве') return header.updated_at
+  }
+}
 
 /** Read-only account view. This projection never authorizes replay or advances ACK. */
 export type EmptyCatalogRead = { blockedGroups?: readonly SyncGroup[]; game?: OnlineGame; projectId: null; catalog: WebCatalog; cursor: number; catalogEpoch: number; linearAccount: true }
@@ -708,7 +722,9 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
       const readOnlyNative = native && (nativeCalendar || partial && nativeAccount && orderedUpdates)
       if (partial && !preview && !readOnlyNative) fail('sync_format_unsupported')
       if ((contents || structure) && !linearAccount && !preview) fail('unsupported_history_family')
+      const completedAt = projectCompletionTime(histories.get(projectId)!)
       return { ...availability, kind: contents ? 'materials' : structure ? 'structure' : 'metadata_only',
+        ...(completedAt ? { completedAt } : {}),
         ...(structure ? {structure} : {}), projectId, metadata: structuredClone(snapshot.metadata), cursor, updatedAt: updates.get(projectId) ?? '',
         ...(input.delivery === 'recovery' && !blocked.includes('activity') ? { notifications: feed } : {}),
         ...(linearAccount ? {linearAccount: true as const, catalogEpoch: mode.cutover_epoch, catalog: catalog!} : {}),

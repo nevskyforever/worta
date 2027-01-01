@@ -2422,6 +2422,66 @@ _MOVE_TO_FOLDER_TRANSLATIONS = {
 for _language, _translation in _MOVE_TO_FOLDER_TRANSLATIONS.items():
     TRANSLATION_OVERRIDES[_language]["В папку"] = _translation
 
+_PROJECT_MANAGEMENT_HELP_TRANSLATIONS = {
+    "en": """<html><body>
+<h2>Edit, archive, complete, and delete</h2>
+<ul>
+<li><b>Edit:</b> allows updating the name, goal, current value, unit, deadline, daily goal, streak, and structure of stages. Changing the unit irreversibly converts goals, entries, and progress with the intended rounding.</li>
+<li><b>To archive:</b> available only for top-level projects. The deadline is removed, the streak is interrupted, and the project moves to the "Archived" filter. It can be reactivated, but the deadline will need to be set again.</li>
+<li><b>Complete:</b> available after reaching the final goal. The action is irreversible; a completed entity can be viewed or deleted, but cannot continue to be edited. Completing the parent completes unfinished stages. </li>
+<li><b>Delete: </b> permanently deletes the project or the selected stage along with its history. If the last stage is deleted, the parent becomes a regular project. </li>
+</ul>
+<p>The details of a completed project or stage show the completion date separately from the deadline when the date is known. Older records may lack this date.</p>
+<p>Game rewards for completion are given once. The stage reward is a quarter of the reward for an independent project of the same size. </p>
+</body></html>""",
+    "es": """<html><body>
+<h2>Cambiar, archivar, completar y eliminar</h2>
+<ul>
+<li><b>Cambiar:</b> te permite actualizar el nombre, objetivo, valor actual, unidad, fecha límite, objetivo diario, racha y estructura de etapas. Cambiar la unidad convierte de manera irreversible los objetivos, registros y progresos con el redondeo previsto.</li>
+<li><b>Al archivo:</b> disponible solo para proyectos de nivel superior. La fecha límite se elimina, la racha se interrumpe y el proyecto pasa al filtro «Archivado». Puedes activarlo de nuevo, pero tendrás que establecer la fecha límite otra vez.</li>
+<li><b>Completar:</b> disponible después de alcanzar el objetivo final. La acción es irreversible; se puede ver o eliminar una entidad completada, pero no se puede continuar editándola. Completar al padre termina las etapas no completadas.</li>
+<li><b>Eliminar:</b> elimina permanentemente el proyecto o la etapa seleccionada junto con su historial. Si se elimina la última etapa, el padre se convierte en un proyecto normal.</li>
+</ul>
+<p>Al completar un proyecto o una etapa, la fecha de finalización aparece en los detalles, separada de la fecha límite, si se conoce. Es posible que los registros antiguos no incluyan esta fecha.</p>
+<p>Las recompensas del juego por completar se otorgan una sola vez. La recompensa de la etapa equivale a una cuarta parte de la recompensa de un proyecto independiente del mismo tamaño.</p>
+</body></html>""",
+    "de": """<html><body>
+<h2>Ändern, archivieren, abschließen und löschen</h2>
+<ul>
+<li><b>Ändern:</b> erlaubt es, den Namen, das Ziel, den aktuellen Wert, die Einheit, die Frist, das Tagesziel, den Fortschritt und die Struktur der Phasen zu aktualisieren. Die Änderung der Einheit konvertiert Ziele, Einträge und Fortschritte unwiderruflich mit vorgesehener Rundung.</li>
+<li><b>Ins Archiv:</b> ist nur für das oberste Projekt verfügbar. Die Frist wird entfernt, der Fortschritt unterbrochen und das Projekt in den Filter „Im Archiv“ verschoben. Es kann wieder aktiviert werden, aber die Frist muss erneut festgelegt werden.</li>
+<li><b>Abschließen:</b> verfügbar nach Erreichen des Endziels. Die Aktion ist irreversibel; das abgeschlossene Element kann angesehen oder gelöscht, aber nicht weiter bearbeitet werden. Das Abschließen des übergeordneten Elements beendet nicht abgeschlossene Phasen.</li>
+<li><b>Löschen:</b> löscht das Projekt oder die ausgewählte Phase zusammen mit ihrer Historie unwiderruflich. Wird die letzte Phase gelöscht, wird das übergeordnete Element zu einem normalen Projekt.</li>
+</ul>
+<p>In den Details eines abgeschlossenen Projekts oder einer abgeschlossenen Phase steht das Abschlussdatum getrennt von der Frist, sofern es bekannt ist. In älteren Einträgen kann dieses Datum fehlen.</p>
+<p>Spielbelohnungen für den Abschluss werden einmal vergeben. Die Belohnung der Phase beträgt ein Viertel der Belohnung eines eigenständigen Projekts von gleichem Umfang.</p>
+</body></html>""",
+    "fr": """<html><body>
+<h2>Modification, archivage, achèvement et suppression</h2>
+<ul>
+<li><b>Modifier :</b> permet de mettre à jour le nom, l'objectif, la valeur actuelle, l'unité, la date limite, l'objectif journalier, la série et la structure des étapes. Changer l'unité convertit irréversiblement les objectifs, les enregistrements et les progrès avec l'arrondissement prévu.</li>
+<li><b>Vers l'archive :</b> accessible uniquement pour le projet de niveau supérieur. La date limite est supprimée, la série est interrompue et le projet passe dans le filtre « Archivé ». Il peut être réactivé, mais la date limite devra être de nouveau définie.</li>
+<li><b>Terminer :</b> disponible après avoir atteint l'objectif final. L'action est irréversible ; l'entité achevée peut être consultée ou supprimée, mais ne peut pas être modifiée. La complétion du parent termine les étapes inachevées.</li>
+<li><b>Supprimer :</b> supprime définitivement le projet ou l'étape sélectionnée avec son historique. Si la dernière étape est supprimée, le parent devient un projet ordinaire.</li>
+</ul>
+<p>Une fois le projet ou l’étape terminé, la date de fin apparaît dans les détails, séparément de la date limite, si elle est connue. Elle peut manquer dans les anciennes données.</p>
+<p>Les récompenses de jeu pour la complétion sont attribuées une seule fois. La récompense d'une étape représente un quart de la récompense d'un projet autonome de même envergure.</p>
+</body></html>""",
+    "pt_BR": """<html><body>
+<h2>Alteração, arquivamento, conclusão e exclusão</h2>
+<ul>
+<li><b>Alterar:</b> permite atualizar o nome, objetivo, valor atual, unidade, prazo, meta diária, sequência de vitórias e a estrutura das etapas. A mudança de unidade converte irreversivelmente objetivos, registros e progresso com arredondamento previsto.</li>
+<li><b>Para o arquivo:</b> disponível apenas para o projeto de nível superior. O prazo é removido, a sequência de vitórias é interrompida, e o projeto vai para o filtro "Arquivo". Ele pode ser ativado novamente, mas será necessário definir o prazo novamente.</li>
+<li><b>Concluir:</b> disponível após atingir o objetivo final. A ação é irreversível; a entidade concluída pode ser visualizada ou excluída, mas não pode continuar a ser editada. A conclusão do pai finaliza as etapas não concluídas.</li>
+<li><b>Excluir:</b> exclui irrevogavelmente o projeto ou a etapa selecionada junto com seu histórico. Se a última etapa for excluída, o pai se torna um projeto comum.</li>
+</ul>
+<p>Após a conclusão de um projeto ou de uma etapa, a data de conclusão aparece nos detalhes, separada do prazo, quando conhecida. Registros antigos podem não incluir essa data.</p>
+<p>As recompensas do jogo por conclusão são concedidas uma vez. A recompensa da etapa é um quarto da recompensa de um projeto independente de mesmo tamanho.</p>
+</body></html>""",
+}
+for _language, _article in _PROJECT_MANAGEMENT_HELP_TRANSLATIONS.items():
+    TRANSLATION_OVERRIDES[_language][_help_article_source("project_management")] = _article
+
 _PROJECT_LIST_HELP_TRANSLATIONS = {
     "en": """<html><body>
 <h2>List, search and navigation</h2>

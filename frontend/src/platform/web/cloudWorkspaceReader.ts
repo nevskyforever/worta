@@ -17,9 +17,18 @@ export async function readCloudWorkspaceProject(reader: CloudReader, projectId: 
   })
   signal.throwIfAborted()
   if (metadata?.blockedGroups?.length || metadata?.empty || metadata?.planHead || metadata?.materials) return { kind: 'webProject' as const, metadata }
-  const project = await reader.readRecoveryProject(projectId, signal)
+  let project = await reader.readRecoveryProject(projectId, signal)
+  // The recovered project may still carry the initial Desktop status. Use
+  // the status change only when both verified reads describe this snapshot.
+  const nativeMetadata = metadata?.nativeMetadataHead && metadata.cursor === project.cursor ? metadata : undefined
+  if (nativeMetadata?.completedAt && nativeMetadata.metadata.status === 'завершен'
+    && nativeMetadata.projectId === projectId && project.project.id === projectId) {
+    const root = project.project
+    project = { ...project, project: { ...root, status: nativeMetadata.metadata.status,
+      payload: { ...root.payload, completed_at: root.payload.completed_at ?? nativeMetadata.completedAt } } }
+  }
   return { kind: 'project' as const, project,
-    ...(metadata?.nativeMetadataHead && metadata.cursor === project.cursor ? { nativeMetadata: metadata } : {}),
+    ...(nativeMetadata ? { nativeMetadata } : {}),
     stageBalance: !!metadata?.linearAccount && !!metadata.structure && metadata.cursor === project.cursor }
 }
 

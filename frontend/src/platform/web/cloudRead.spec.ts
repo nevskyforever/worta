@@ -538,6 +538,45 @@ it.each([23, 24] as const)('authenticates v%i local and global rewards at the qu
   ]))
 })
 
+it('retains the confirmed project completion time after reopening and later metadata edits', async () => {
+  webHistory()
+  const session = new BrowserCloudAccountSession({ auth })
+  const signal = new AbortController().signal
+  const scope = { accountId: 'local', canonicalUserId: base.header.account_id, deviceId: base.header.device_id }
+  Object.assign(session, {
+    unlockedSync: () => ({ scope, signal, check: () => signal.throwIfAborted(),
+      lease: { use: (fn: (value: AccountMasterKey) => unknown) => fn(amk) },
+      request: (send: (token: string) => Promise<unknown>) => send('test') }),
+    readCloudProject: () => read('recovery'),
+    materialCapabilities: async () => ({ stage: true }),
+  })
+  vi.spyOn(encryptedSyncV3Api, 'pushWorkspace').mockImplementation(async (_, device, items) => {
+    const { event, object } = items[0]!
+    rows.push({ event: { ...event, device_id: device, server_sequence: ++high }, object: structuredClone(object) })
+    return { protocol_version: 3, encrypted_sync_version: 3, results: [], current_cursor: high }
+  })
+  const before = await read('recovery')
+  expect(before.completedAt).toBeUndefined()
+  const saved = await session.changeProjectStatus(before, 'завершен', signal)
+  const completion = rows[1]!.event.updated_at
+  expect(saved.completedAt).toBe(completion)
+  expect((await read('recovery')).completedAt).toBe(completion)
+  const later = { ...base, metadata: { ...saved.metadata, name: 'Updated' },
+    header: { ...saved.planHead!.header, revision: 3, generation: 3, updated_at: '2031-02-02T00:00:00.000000Z',
+      parent_event_ids: [saved.planHead!.header.event_id], event_id: crypto.randomUUID() } }
+  rows.push(await item(later, ++high))
+  const reopened = await read('recovery')
+  expect(reopened.metadata.name).toBe('Updated')
+  expect(reopened.completedAt).toBe(completion)
+})
+
+it('does not date a completed Desktop import from its publication timestamp', async () => {
+  const imported = structuredClone(base)
+  imported.metadata!.status = 'завершен'
+  rows = [await item(imported, 1)]
+  expect((await read()).completedAt).toBeUndefined()
+})
+
 it('applies v23 completion and the deadline streak together and advances finisher mastery just once', async () => {
   const metadata = structuredClone(base)
   metadata.metadata!.deadline = '2026-10-20'
@@ -562,6 +601,7 @@ it('applies v23 completion and the deadline streak together and advances finishe
   }
   await push(plan.credit)
   const after = await read('recovery')
+  expect(after.completedAt).toBe(metadata.header.updated_at)
   expect(after.game!.state).toEqual(plan.state)
   expect(after.game!.state.specialty?.mastery.finisher).toBe(6)
   expect(after.notifications?.map(row => row.reward)).toEqual(expect.arrayContaining([

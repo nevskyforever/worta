@@ -116,62 +116,68 @@ function signed(value: number) {
 </script>
 
 <template>
-  <section class="statistics-workspace" aria-labelledby="statistics-heading">
-    <div class="statistics-heading">
-      <h2 id="statistics-heading">{{ t('Статистика') }}</h2>
-      <label v-if="project?.stages.length && !fixedStageId" class="statistics-entity" for="statistics-entity">
-        <span>{{ t('Статистика по') }}</span>
-        <select id="statistics-entity" v-model="selectedEntityId" :disabled="loading">
-          <option value="">{{ t('Весь проект') }}</option>
-          <option v-for="stage in project.stages" :key="stage.id" :value="stage.id">
-            {{ stage.name }}
-          </option>
-        </select>
-      </label>
-      <button
-        v-if="error"
-        class="nf-button nf-button--secondary"
-        type="button"
-        :disabled="loading"
-        @click="emit('retry')"
-      >
-        {{ t('Повторить') }}
-      </button>
-    </div>
-
-    <div v-if="loading" class="statistics-state" role="status">
-      <IonSpinner name="crescent" aria-hidden="true" />
-      {{ t('Обновляем статистику…') }}
-    </div>
-    <p v-else-if="error" class="statistics-error" role="alert">{{ error }}</p>
-    <template v-else-if="statistics">
-      <div class="summary">
-        <dl class="overview">
-          <div v-for="key in overview" :key="key" :data-metric="key">
-            <dt>{{ t(labels[key]) }}</dt>
-            <dd>{{ formatMetric(key) }}
-              <small v-if="key === 'total'">{{ locale.formatUnit(statistics.unit, statistics.metrics.total) }}</small>
-            </dd>
-          </div>
-        </dl>
-        <div class="groups">
-          <section v-for="group in groups" :key="group.title" class="metric-group">
-            <h3><IonIcon :icon="group.icon" aria-hidden="true" />{{ t(group.title) }}</h3>
-            <dl>
-              <div v-for="key in group.keys" :key="key" :data-metric="key">
-                <dt>{{ t(labels[key]) }}</dt>
-                <dd>{{ formatMetric(key) }}
-                  <small v-if="key === 'best_day' && statistics.metrics.best_day">
-                    {{ locale.formatNumber(statistics.metrics.best_day.symbols, 0) }}
-                    {{ locale.formatUnit('symbols', statistics.metrics.best_day.symbols) }}
-                  </small>
-                </dd>
-              </div>
-            </dl>
-          </section>
+  <div class="statistics-workspace">
+    <div class="workspace-columns">
+      <slot />
+      <section v-if="statistics || loading || error || (project?.stages.length && !fixedStageId)"
+        class="statistics-panel" aria-labelledby="statistics-heading">
+        <div class="statistics-heading">
+          <h2 id="statistics-heading">{{ t('Статистика') }}</h2>
+          <label v-if="project?.stages.length && !fixedStageId" class="statistics-entity" for="statistics-entity">
+            <span>{{ t('Статистика по') }}</span>
+            <select id="statistics-entity" v-model="selectedEntityId" :disabled="loading">
+              <option value="">{{ t('Весь проект') }}</option>
+              <option v-for="stage in project.stages" :key="stage.id" :value="stage.id">
+                {{ stage.name }}
+              </option>
+            </select>
+          </label>
+          <button
+            v-if="error"
+            class="nf-button nf-button--secondary"
+            type="button"
+            :disabled="loading"
+            @click="emit('retry')"
+          >
+            {{ t('Повторить') }}
+          </button>
         </div>
-      </div>
 
+        <div v-if="loading" class="statistics-state" role="status">
+          <IonSpinner name="crescent" aria-hidden="true" />
+          {{ t('Обновляем статистику…') }}
+        </div>
+        <p v-else-if="error" class="statistics-error" role="alert">{{ error }}</p>
+        <div v-else-if="statistics" class="summary">
+          <dl class="overview">
+            <div v-for="key in overview" :key="key" :data-metric="key">
+              <dt>{{ t(labels[key]) }}</dt>
+              <dd>{{ formatMetric(key) }}
+                <small v-if="key === 'total'">{{ locale.formatUnit(statistics.unit, statistics.metrics.total) }}</small>
+              </dd>
+            </div>
+          </dl>
+          <div class="groups">
+            <section v-for="group in groups" :key="group.title" class="metric-group">
+              <h3><IonIcon :icon="group.icon" aria-hidden="true" />{{ t(group.title) }}</h3>
+              <dl>
+                <div v-for="key in group.keys" :key="key" :data-metric="key">
+                  <dt>{{ t(labels[key]) }}</dt>
+                  <dd>{{ formatMetric(key) }}
+                    <small v-if="key === 'best_day' && statistics.metrics.best_day">
+                      {{ locale.formatNumber(statistics.metrics.best_day.symbols, 0) }}
+                      {{ locale.formatUnit('symbols', statistics.metrics.best_day.symbols) }}
+                    </small>
+                  </dd>
+                </div>
+              </dl>
+            </section>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <template v-if="statistics && !loading && !error">
       <section v-if="timeline.length" :key="statistics.entity_id" class="timeline-layout">
         <div class="timeline-heading">
           <h3>{{ t('Динамика работы') }}</h3>
@@ -202,24 +208,38 @@ function signed(value: number) {
       </section>
       <p v-else class="statistics-empty">{{ t('Добавьте первую запись, чтобы увидеть динамику.') }}</p>
     </template>
-  </section>
+  </div>
 </template>
 
 <style scoped>
 .statistics-workspace {
   container-type: inline-size;
-  margin-top: var(--nf-space-6);
+  margin-top: 1.25rem;
   color: var(--nf-color-text);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
   --rule: color-mix(in srgb, var(--nf-color-border) 58%, transparent);
 }
+.statistics-workspace:has(.summary):has(.history-table-wrap) { container-name: activity-pair; }
+.workspace-columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+.statistics-panel { container-type: inline-size; min-width: 0; }
+@container activity-pair (min-width: 59rem) {
+  .workspace-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .statistics-panel { display: flex; flex-direction: column; }
+  .summary { flex: 1; }
+  @supports (grid-template-rows: subgrid) {
+    .workspace-columns { row-gap: 0; }
+    .workspace-columns > .statistics-panel, .workspace-columns > :slotted(.progress-workspace) {
+      display: grid; grid-row: span 2; grid-template-rows: subgrid; grid-template-columns: minmax(0, 1fr);
+    }
+  }
+}
 h2, h3, dl, dd { margin: 0; }
 .statistics-heading, .timeline-heading {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-  gap: var(--nf-space-3); margin-bottom: var(--nf-space-4);
+  gap: var(--nf-space-2); margin-bottom: .65rem;
 }
-.statistics-heading h2 { font-size: clamp(1.35rem, 3cqi, 1.75rem); font-weight: 650; }
+.statistics-heading h2 { font-size: 1.3rem; font-weight: 650; }
 .statistics-entity { display: flex; align-items: center; gap: .75rem; min-width: 0; color: var(--nf-color-text-muted); font-size: .85rem; }
 .statistics-entity select {
   min-width: 0; width: min(17rem, 40cqi); min-height: 2.4rem; padding: .45rem .7rem;
@@ -256,7 +276,6 @@ h3 ion-icon { flex: none; font-size: 1.12rem; color: var(--nf-color-primary); }
 .metric-group dd { flex: none; max-width: 56%; font-size: .9rem; font-weight: 600; text-align: end; }
 .metric-group small, .timeline-row small { display: block; font-size: .78rem; font-weight: 400; margin-top: .16rem; }
 .timeline-layout, .statistics-empty { margin-top: 1rem; }
-.timeline-heading { margin-bottom: .65rem; }
 .modes { display: inline-flex; gap: .12rem; padding: .18rem; border-radius: .65rem; background: var(--nf-color-surface-muted); }
 .modes button {
   min-width: 0; background: transparent; padding: .45rem .8rem; border: 0; border-radius: .49rem;
@@ -283,23 +302,31 @@ summary { color: var(--nf-color-primary); font-size: .9rem; font-weight: 600; cu
   }
 }
 @container (max-width: 53rem) {
-  .groups { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem 2rem; }
-  .metric-group:last-child { grid-column: 1 / -1; padding-top: 1rem; border-top: 1px solid var(--rule); }
+  .overview { padding-bottom: .85rem; }
+  .groups { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem 1.5rem; padding-top: .85rem; }
+  .metric-group:last-child { grid-column: 1 / -1; padding-top: .85rem; border-top: 1px solid var(--rule); }
   .metric-group:last-child dl { display: grid; grid-template-columns: .75fr 1.3fr 1fr; gap: 1rem; }
   .metric-group:last-child dl > div { flex-direction: column; gap: .25rem; padding: 0; border: 0; }
   .metric-group:last-child dd { max-width: 100%; text-align: start; }
-  .overview > div + div { padding-inline-start: .8rem; }
+  .overview > div { padding-inline-end: .65rem; }
+  .overview > div + div { padding-inline-start: .65rem; }
+  .overview > div:last-child { padding-inline-end: 0; }
+  .metric-group dl > div { padding-block: .4rem; }
 }
 @container (max-width: 40rem) {
-  .statistics-heading { align-items: stretch; flex-direction: column; }
-  .statistics-entity select { flex: 1; width: auto; }
   .overview { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.1rem 0; }
   .overview > div:nth-child(odd) { padding-inline-start: 0; border: 0; }
   .overview > div:nth-child(even) { padding-inline-end: 0; }
+}
+@container (max-width: 32rem) {
+  .statistics-heading { align-items: stretch; flex-direction: column; }
+  .statistics-entity select { flex: 1; width: auto; }
   .groups, .metric-group:last-child dl { display: block; }
   .metric-group + .metric-group { margin-top: 1.15rem; padding-top: 1.15rem; border-top: 1px solid var(--rule); }
   .metric-group dl > div, .metric-group:last-child dl > div { flex-direction: row; gap: .75rem; padding-block: .32rem; border: 0; }
   .metric-group:last-child dd { max-width: 56%; text-align: end; }
+}
+@container (max-width: 40rem) {
   .timeline-labels, .timeline-row { font-size: .75rem; gap: .45rem; }
 }
 </style>

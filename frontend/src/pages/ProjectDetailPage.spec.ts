@@ -124,7 +124,7 @@ function workspaceStubs() {
       template: '<button class="stage-share" type="button" @click="$emit(\'copy\', project.stages[0])">stage share</button>',
     },
     StatePanel: true,
-    StatisticsWorkspace: true,
+    StatisticsWorkspace: { template: '<div><slot /></div>' },
   }
 }
 
@@ -271,6 +271,38 @@ describe('ProjectDetailPage progress sharing', () => {
     expect([...wrapper.element.querySelectorAll('.stage-share, .progress-record')].map((element) => element.className))
       .toEqual(['stage-share', 'progress-record'])
     wrapper.unmount()
+  })
+
+  it('keeps the completed stage history beside its statistics with a separate timeline', async () => {
+    routeParams.stageId = 'stage-id'
+    const stage = projectFixture({
+      id: 'stage-id', parent_project_id: 'project-id', work_method: 'app',
+      status: 'завершен', completed_at: '2026-09-10', deadline: null, total: 15,
+      progress_entries: Array.from({ length: 15 }, (_, i) => ({
+        id: String(i), new_total: i + 1, new_total_symbols: i + 1, added: 1, added_symbols: 1,
+        added_progress: 0, created_at: '2026-09-08T12:00:00Z',
+      })),
+    })
+    vi.mocked(projectsApi.get).mockResolvedValue(projectFixture({
+      id: 'project-id', stages_enabled: true, stages: [stage],
+    }))
+    vi.mocked(projectsApi.statistics).mockResolvedValue({
+      ...statisticsFixture, entity_id: stage.id, timeline: [{ date: '2026-09-08', value: 15, symbols: 15 }],
+      metrics: { ...statisticsFixture.metrics, entries_count: 15, total: 15, active_days: 1 },
+    })
+    const wrapper = mount(ProjectDetailPage, {
+      global: { plugins: [createPinia()], stubs: { ...workspaceStubs(), StatisticsWorkspace: false, ProgressWorkspace: false } },
+    })
+    try {
+      await flushPromises()
+      expect(wrapper.get('.fact-dates span').text()).toBe('Дата завершения')
+      const columns = wrapper.get('.workspace-columns')
+      expect(columns.get('.progress-workspace h2').text()).toBe('История')
+      expect(columns.findAll('.history-table tbody tr')).toHaveLength(15)
+      expect(columns.findAll('.history-delete:disabled')).toHaveLength(15)
+      expect(columns.findAll('[data-metric]')).toHaveLength(13)
+      expect(wrapper.get('.statistics-workspace > .timeline-layout').find('.plot').exists()).toBe(true)
+    } finally { wrapper.unmount() }
   })
 
   it('does not render the global streak in project details', async () => {
