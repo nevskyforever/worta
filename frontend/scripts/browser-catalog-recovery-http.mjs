@@ -258,6 +258,24 @@ try {
     return panel
   }
 
+  const setRussianDarkAppearance = async () => {
+    await page.locator('.sidebar-toggle[aria-expanded="false"]').click()
+    await page.locator('a.navigation-link[href="/cloud?section=settings"]').click()
+    const form = page.locator('.settings-layout')
+    const language = form.locator('#settings-language')
+    const theme = form.locator('#settings-theme')
+    await language.waitFor()
+    if (await language.inputValue() !== 'ru' || await theme.inputValue() !== 'dark') {
+      await language.selectOption('ru')
+      await theme.selectOption('dark')
+      await form.locator('.settings-actions button').click()
+      await form.locator('.settings-message[role=status]').waitFor()
+    }
+    await page.locator('html[lang=ru][data-theme=dark]').waitFor()
+    await page.locator('a.navigation-link[href="/cloud"]').click()
+    await page.waitForURL('**/cloud')
+  }
+
   const phoneActions = async panel => {
     await panel.locator('.phone-actions [aria-haspopup="dialog"]').click()
     const sheet = panel.locator('dialog[open]:has(.project-actions)')
@@ -1125,11 +1143,9 @@ try {
         await context.close()
         page = await launch(profile + '-game', { width: 1680, height: 980 })
         const reopened = await open(await unlock(page), id)
-        await page.locator('.sidebar-toggle[aria-expanded="false"]').click()
-        await page.locator('.sidebar-controls select').first().selectOption('ru')
-        await page.locator('.sidebar-controls select').last().selectOption('dark').catch(async error => {
-          throw new Error(JSON.stringify({pageErrors, path: new URL(page.url()).pathname, language: await page.locator('html').getAttribute('lang')}), { cause: error })
-        })
+        await setRussianDarkAppearance()
+        await reopened.getByTestId('cloud-project-back').waitFor()
+        assert.equal(await reopened.getAttribute('data-project-id'), id)
         await page.locator('a[href="/cloud?section=game"]:visible').first().click()
         await page.waitForURL('**/cloud?section=game')
         await reopened.getByTestId('cloud-game-coins').waitFor()
@@ -2913,9 +2929,8 @@ try {
       assert.equal(await card.locator(`[data-cloud-project-id="${secondId}"]`).evaluate(button => button === document.activeElement), true)
       assert.ok(!(await card.getByTestId('server-cloud-project-catalog').innerText()).includes(id))
     }
-    await page.locator('.sidebar-toggle[aria-expanded="false"]').click()
-    await page.locator('.sidebar-controls select').last().selectOption('dark')
-    await page.locator('.sidebar-controls select').first().selectOption('ru')
+    await setRussianDarkAppearance()
+    await card.getByTestId('server-cloud-project-catalog').waitFor()
     await verifyEmpty(true)
     const goTo = async section => {
       const menu = page.locator('.map-menu-toggle[aria-expanded="false"]')

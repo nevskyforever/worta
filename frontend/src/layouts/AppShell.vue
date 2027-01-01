@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { shortcutKey } from "@/utils/shortcutKey"
-import { webSettingsKey } from "@/platform/web/webSettingsAdapter"
-import { inject, defineAsyncComponent, computed, nextTick, onBeforeMount, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
+import { defineAsyncComponent, computed, nextTick, onBeforeMount, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import { useLayoutQuery, webBottomNavigation } from '@/composables/useLayoutQuery'
 import { useRoute, useRouter } from 'vue-router'
 import { IonIcon, IonRouterOutlet } from '@ionic/vue'
@@ -28,29 +27,18 @@ import { sqliteQuickNotes } from '@/infrastructure/sqlite/notesRepository'
 import { useSearchNavigation } from '@/search/navigation'
 import type { SearchLoader } from '@/search/types'
 import { useNetworkStatus } from '@/composables/useNetworkStatus'
-import { apiErrorMessage } from '@/api/client'
 import { settingsApi } from '@/api/settings'
 import DeveloperModeDialog from '@/components/developer/DeveloperModeDialog.vue'
-import AppearanceControls from './AppearanceControls.vue'
 import StreakBadge from '@/components/projects/StreakBadge.vue'
 import GlobalStreakDialog from '@/components/projects/GlobalStreakDialog.vue'
 import { projectsApi } from '@/api/projects'
 import { announceDataChange, onDataChange } from '@/services/dataChanges'
-import {
-  isSupportedLanguage,
-  useLocaleStore,
-} from '@/stores/locale'
-import {
-  isThemePreference,
-  useThemeStore,
-  type ThemePreference,
-} from '@/stores/theme'
-import type { GlobalStreakLoader, GlobalStreakSummary, SupportedLanguage } from '@/types/api'
+import { useLocaleStore } from '@/stores/locale'
+import type { GlobalStreakLoader, GlobalStreakSummary } from '@/types/api'
 import type { GameState } from '@/types/game'
 
 const GlobalSearch = defineAsyncComponent(() => import('@/search/GlobalSearch.vue'))
 const CloudSettings = defineAsyncComponent(() => import('@/pages/SettingsPage.vue'))
-const cloudSettings = inject(webSettingsKey,null)
 const props = defineProps<{
   cloudQuickNotes?: QuickNotesRepository
   cloudSearch?: SearchLoader
@@ -77,9 +65,7 @@ const loadSearch: SearchLoader = async (signal, retry) => {
 watch(canSearch, enabled => { if (!enabled) searchOpen.value = false })
 const route = useRoute()
 const router = useRouter()
-const theme = useThemeStore()
-const locale = useLocaleStore()
-const t = locale.translate
+const t = useLocaleStore().translate
 const searchModifier = /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'
 const quickNoteShortcut = /Mac/.test(navigator.platform) ? '⌘⌥N' : 'Ctrl+Alt+N'
 const quickNoteOpen = ref(false)
@@ -94,8 +80,6 @@ const showQuickNote = computed(() => quickNotes.value && (props.cloudWorkspace
 watch(quickNotes, repository => { if (!repository) quickNoteOpen.value = false })
 const appIcon = '/icons/icon-192.webp'
 const startupError = props.cloudWorkspace ? '' : window.__NFPROGRESS_RUNTIME__?.startupError ?? ''
-const savingPreference = ref(false)
-const preferenceError = ref<string | null>(null)
 const developerAvailable = ref(false)
 const developerDialogOpen = ref(false)
 const globalStreak = ref<GlobalStreakSummary | null>(null)
@@ -415,71 +399,6 @@ onBeforeUnmount(() => {
   stopDataChanges?.()
 })
 
-const themeLabel = computed(() => {
-  const labels: Record<ThemePreference, string> = {
-    system: t('Системная тема'),
-    light: t('Светлая тема'),
-    dark: t('Тёмная тема'),
-  }
-  return labels[theme.preference]
-})
-
-async function selectTheme(event: Event): Promise<void> {
-  if (savingPreference.value) return
-  const select = event.currentTarget as HTMLSelectElement
-  const requestedTheme = select.value
-  if (!isThemePreference(requestedTheme) || requestedTheme === theme.preference) return
-
-  savingPreference.value = true
-  preferenceError.value = null
-  try {
-    if (props.cloudWorkspace) {
-      if (cloudSettings) await cloudSettings.update({frontend_theme:requestedTheme})
-      else theme.setPreference(requestedTheme)
-      return
-    }
-    const settings = await settingsApi.update({ frontend_theme: requestedTheme })
-    theme.setPreference(
-      isThemePreference(settings.values.frontend_theme)
-        ? settings.values.frontend_theme
-        : requestedTheme,
-    )
-  } catch (error) {
-    select.value = theme.preference
-    preferenceError.value = t(apiErrorMessage(error))
-  } finally {
-    savingPreference.value = false
-  }
-}
-
-async function selectLanguage(event: Event): Promise<void> {
-  if (savingPreference.value) return
-  const select = event.currentTarget as HTMLSelectElement
-  const requestedLanguage = select.value as SupportedLanguage
-  if (!isSupportedLanguage(requestedLanguage) || requestedLanguage === locale.language) return
-
-  savingPreference.value = true
-  preferenceError.value = null
-  try {
-    if (props.cloudWorkspace) {
-      if (cloudSettings) await cloudSettings.update({language:requestedLanguage})
-      else await locale.setLanguage(requestedLanguage)
-      return
-    }
-    const settings = await settingsApi.update({ language: requestedLanguage })
-    await locale.setLanguage(
-      isSupportedLanguage(settings.values.language)
-        ? settings.values.language
-        : requestedLanguage,
-    )
-  } catch (error) {
-    select.value = locale.language
-    preferenceError.value = t(apiErrorMessage(error))
-  } finally {
-    savingPreference.value = false
-  }
-}
-
 watchEffect(() => {
   if (props.cloudWorkspace) return
   const sourceTitle = typeof route.meta.title === 'string' ? route.meta.title : ''
@@ -557,9 +476,8 @@ watchEffect(() => {
         </RouterLink>
       </nav>
 
-      <div class="sidebar-controls">
+      <div v-if="developerAvailable" class="sidebar-controls">
         <button
-          v-if="developerAvailable"
           class="nf-button nf-button--quiet"
           type="button"
           @click="developerDialogOpen = true"
@@ -567,8 +485,6 @@ watchEffect(() => {
           <IonIcon :icon="codeSlashOutline" aria-hidden="true" />
           {{ t('Режим разработчика') }}
         </button>
-        <AppearanceControls :saving-preference="savingPreference" :preference-error="preferenceError"
-          :theme-label="themeLabel" @language="selectLanguage" @theme="selectTheme" />
       </div>
     </aside>
 

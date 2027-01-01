@@ -8,6 +8,8 @@ import { ApiError } from '@/api/client'
 import { currentPlatform, openExternalUrl, supportsNativeUpdates, supportsUpdateChecks } from '@/platform/runtime'
 import { webSettingsAdapter, webSettingsKey } from '@/platform/web/webSettingsAdapter'
 import type { BrowserCloudAccountSession } from '@/platform/web/cloudAccountSession'
+import { useLocaleStore } from '@/stores/locale'
+import { useThemeStore } from '@/stores/theme'
 import { useUpdaterStore } from '@/stores/updater'
 import type { SettingsResponse } from '@/types/content'
 
@@ -25,6 +27,7 @@ vi.mock('@/platform/runtime', () => ({
   openExternalUrl: vi.fn(),
   supportsNativeUpdates: vi.fn(() => false),
   supportsUpdateChecks: vi.fn(() => false),
+  syncNativeSystemBars: vi.fn(),
 }))
 
 const webSettings: SettingsResponse = {
@@ -71,6 +74,19 @@ const desktopSettings: SettingsResponse = {
     remote_api: false,
   },
   editable_keys: [...webSettings.editable_keys, 'background_synch'],
+}
+
+function mountDesktopSettings() {
+  return mount(SettingsPage, {
+    global: {
+      plugins: [createPinia()],
+      stubs: {
+        IonContent: { template: '<div><slot /></div>' },
+        IonPage: { template: '<div><slot /></div>' },
+        IonIcon: true, IonSpinner: true, CloudSyncSettingsCard: true,
+      },
+    },
+  })
 }
 
 function mountCloudSettings() {
@@ -122,6 +138,54 @@ describe('SettingsPage', () => {
     expect(wrapper.text()).not.toMatch(/Локальные файлы доступны только|Адрес удалённого API/)
     expect(wrapper.findAll('a[href="/legal/index.html"]')).toHaveLength(1)
     expect(wrapper.get(link).attributes('target')).toBe('_blank')
+    wrapper.unmount()
+  })
+
+  it('applies the Desktop language and theme together only after save confirmation', async () => {
+    vi.mocked(currentPlatform).mockReturnValue('tauri')
+    vi.mocked(settingsApi.get).mockResolvedValue(desktopSettings)
+    let confirm!: (settings: SettingsResponse) => void
+    vi.mocked(settingsApi.update).mockReturnValueOnce(new Promise(resolve => { confirm = resolve }))
+    const wrapper = mountDesktopSettings()
+    await flushPromises()
+    const appearance = wrapper.get('[aria-labelledby="appearance-settings-title"]')
+    expect(appearance.findAll('#settings-language option')).toHaveLength(6)
+    expect(appearance.findAll('#settings-theme option')).toHaveLength(3)
+    await appearance.get('#settings-language').setValue('en')
+    await appearance.get('#settings-theme').setValue('dark')
+    expect(settingsApi.update).not.toHaveBeenCalled()
+    await wrapper.get('form').trigger('submit')
+    const patch = { language: 'en', frontend_theme: 'dark' } as const
+    expect(settingsApi.update).toHaveBeenCalledWith(patch)
+    expect(useLocaleStore().language).toBe('ru')
+    expect(useThemeStore().preference).toBe('system')
+    confirm({ ...desktopSettings, values: { ...desktopSettings.values, ...patch } })
+    await vi.waitFor(() => expect(wrapper.get('.settings-actions button').text()).toBe('Save settings'))
+    expect(useLocaleStore().language).toBe('en')
+    expect(useThemeStore().preference).toBe('dark')
+    wrapper.unmount()
+  })
+
+  it('keeps Web appearance edits on a rejected save and applies them on retry', async () => {
+    const { wrapper, session } = mountCloudSettings()
+    await flushPromises()
+    const appearance = wrapper.get('[aria-labelledby="appearance-settings-title"]')
+    await appearance.get('#settings-language').setValue('en')
+    await appearance.get('#settings-theme').setValue('dark')
+    expect(session.savePreferences).not.toHaveBeenCalled()
+    session.savePreferences.mockRejectedValueOnce(new Error('rejected'))
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('Произошла непредвиденная ошибка')
+    expect(useLocaleStore().language).toBe('ru')
+    expect(useThemeStore().preference).toBe('system')
+    const patch = { language: 'en', frontend_theme: 'dark' }
+    session.savePreferences.mockResolvedValueOnce({ revision: 2, values: { ...webSettings.values, ...patch } })
+    await wrapper.get('form').trigger('submit')
+    await vi.waitFor(() => expect(wrapper.get('.settings-actions button').text()).toBe('Save settings'))
+    expect(session.savePreferences).toHaveBeenLastCalledWith({ revision: 1, values: webSettings.values }, patch, expect.any(AbortSignal))
+    expect(useLocaleStore().language).toBe('en')
+    expect(useThemeStore().preference).toBe('dark')
     wrapper.unmount()
   })
 
@@ -204,16 +268,7 @@ describe('SettingsPage', () => {
 
   it('keeps unsaved desktop changes separate from incoming account settings', async () => {
     vi.mocked(settingsApi.get).mockResolvedValue(desktopSettings)
-    const wrapper = mount(SettingsPage, {
-      global: {
-        plugins: [createPinia()],
-        stubs: {
-          IonContent: { template: '<div><slot /></div>' },
-          IonPage: { template: '<div><slot /></div>' },
-          IonIcon: true, IonSpinner: true, CloudSyncSettingsCard: true,
-        },
-      },
-    })
+    const wrapper = mountDesktopSettings()
     await flushPromises()
     await wrapper.get('#settings-notification-time').setValue(20)
     let finishRead!: (value: SettingsResponse) => void
@@ -236,16 +291,7 @@ describe('SettingsPage', () => {
 
   it('refreshes after a desktop save without dropping later edits or resubmitting them', async () => {
     vi.mocked(settingsApi.get).mockResolvedValue(desktopSettings)
-    const wrapper = mount(SettingsPage, {
-      global: {
-        plugins: [createPinia()],
-        stubs: {
-          IonContent: { template: '<div><slot /></div>' },
-          IonPage: { template: '<div><slot /></div>' },
-          IonIcon: true, IonSpinner: true, CloudSyncSettingsCard: true,
-        },
-      },
-    })
+    const wrapper = mountDesktopSettings()
     await flushPromises()
     let finishSave!: (value: SettingsResponse) => void
     vi.mocked(settingsApi.update).mockReturnValueOnce(new Promise(resolve => { finishSave = resolve }))

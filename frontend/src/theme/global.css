@@ -191,35 +191,6 @@ a {
   margin-top: auto;
 }
 
-.compact-select {
-  display: grid;
-  grid-template-columns: 1.25rem 1fr;
-  gap: var(--nf-space-2);
-  align-items: center;
-  min-height: 2.75rem;
-  padding: 0 var(--nf-space-3);
-  border: 1px solid var(--nf-color-border);
-  border-radius: var(--nf-radius-sm);
-  background: var(--nf-color-surface-raised);
-  color: var(--nf-color-text-muted);
-}
-
-.compact-select select,
-.mobile-theme-select select {
-  width: 100%;
-  min-height: 2.5rem;
-  border: 0;
-  appearance: auto;
-  background: transparent;
-  color: var(--nf-color-text);
-}
-
-.theme-summary {
-  margin: var(--nf-space-1) var(--nf-space-2) 0;
-  color: var(--nf-color-text-muted);
-  font-size: 0.75rem;
-}
-
 .network-banner {
   z-index: 15;
   display: flex;

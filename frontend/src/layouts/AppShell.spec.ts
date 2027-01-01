@@ -4,13 +4,10 @@ import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { contentApi } from '@/api/content'
 import { projectsApi } from '@/api/projects'
 import { settingsApi } from '@/api/settings'
 import { sqliteQuickNotes } from '@/infrastructure/sqlite/notesRepository'
 import { announceDataChange } from '@/services/dataChanges'
-import { useLocaleStore } from '@/stores/locale'
-import { useThemeStore } from '@/stores/theme'
 import type { SettingsResponse } from '@/types/content'
 
 import AppShell from './AppShell.vue'
@@ -36,16 +33,9 @@ vi.mock('@/composables/useNetworkStatus', () => ({
   useNetworkStatus: () => ({ online: ref(true) }),
 }))
 
-vi.mock('@/api/content', () => ({
-  contentApi: {
-    locale: vi.fn(),
-  },
-}))
-
 vi.mock('@/api/settings', () => ({
   settingsApi: {
     get: vi.fn(),
-    update: vi.fn(),
   },
 }))
 
@@ -78,7 +68,6 @@ function mountShell(cloudWorkspace = false) {
   const pinia = createPinia()
   setActivePinia(pinia)
   return {
-    pinia,
     wrapper: mount(AppShell, {
       props: { cloudWorkspace },
       global: {
@@ -104,7 +93,6 @@ describe('AppShell preferences', () => {
     } catch {
       // jsdom can run without an origin-backed local storage implementation.
     }
-    vi.mocked(settingsApi.update).mockReset()
     vi.mocked(settingsApi.get).mockReset()
     vi.mocked(settingsApi.get).mockResolvedValue(response({
       developer_mode: false,
@@ -119,8 +107,6 @@ describe('AppShell preferences', () => {
     })
     vi.mocked(projectsApi.currentWritingDay).mockReset()
     vi.mocked(projectsApi.currentWritingDay).mockResolvedValue('2026-08-25')
-    vi.mocked(contentApi.locale).mockReset()
-    vi.mocked(contentApi.locale).mockResolvedValue({})
   })
 
   it.each([false, true])('opens the same search from the sidebar, bottom bar and keyboard (cloud %s)', async cloud => {
@@ -497,44 +483,12 @@ describe('AppShell preferences', () => {
     vi.useRealTimers()
   })
 
-  it('waits for backend confirmation before changing the theme', async () => {
-    let confirmUpdate: ((settings: SettingsResponse) => void) | undefined
-    vi.mocked(settingsApi.update).mockReturnValue(
-      new Promise((resolve) => {
-        confirmUpdate = resolve
-      }),
-    )
-    const { pinia, wrapper } = mountShell()
-    const theme = useThemeStore(pinia)
-    const themeSelect = wrapper.findAll('.compact-select select')[1]
-
-    await themeSelect?.setValue('dark')
-    expect(settingsApi.update).toHaveBeenCalledWith({ frontend_theme: 'dark' })
-    expect(theme.preference).toBe('system')
-
-    confirmUpdate?.(response({ language: 'ru', frontend_theme: 'dark' }))
+  it.each([false, true])('links to settings without language or theme controls in the sidebar (cloud %s)', async cloud => {
+    const { wrapper } = mountShell(cloud)
     await flushPromises()
-    expect(theme.preference).toBe('dark')
-  })
-
-  it('persists language changes and reports rejected preferences without an unhandled promise', async () => {
-    vi.mocked(settingsApi.update)
-      .mockResolvedValueOnce(response({ language: 'en', frontend_theme: 'system' }))
-      .mockRejectedValueOnce(new Error('rejected'))
-    const { pinia, wrapper } = mountShell()
-    const locale = useLocaleStore(pinia)
-    const theme = useThemeStore(pinia)
-    const selects = wrapper.findAll('.compact-select select')
-    await locale.setLanguage('ru')
-
-    await selects[0]?.setValue('en')
-    await flushPromises()
-    expect(settingsApi.update).toHaveBeenCalledWith({ language: 'en' })
-    expect(locale.language).toBe('en')
-
-    await selects[1]?.setValue('dark')
-    await flushPromises()
-    expect(theme.preference).toBe('system')
-    expect(wrapper.get('[role="alert"]').text()).toContain('Произошла непредвиденная ошибка')
+    const sidebar = wrapper.get('.sidebar')
+    expect(sidebar.get('[aria-label="Настройки"]').attributes('to')).toBe(cloud ? '/cloud?section=settings' : '/settings')
+    expect(sidebar.find('select, .sidebar-controls').exists()).toBe(false)
+    wrapper.unmount()
   })
 })
