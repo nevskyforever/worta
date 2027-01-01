@@ -8,6 +8,7 @@ import { settingsApi } from '@/api/settings'
 import { diagnostics } from '@/diagnostics/service'
 import { useCloudSessionStore } from '@/stores/cloudSession'
 import { useNotificationsStore } from '@/stores/notifications'
+import { symbolMicros, writingActivity } from '@/core/statistics/writingActivity'
 import { projectFixture } from '@/test/fixtures'
 
 import ProjectsPage from './ProjectsPage.vue'
@@ -60,6 +61,10 @@ describe('ProjectsPage streak summaries', () => {
       date: '2026-08-23',
       symbols: 1530,
       projects: [],
+      activity: writingActivity([{
+        id: 'one', name: 'Рукопись', stages: [],
+        progress_entries: [{ writing_day: '2026-08-23', added_symbols: 1530 }],
+      }], '2026-08-23', entry => symbolMicros(entry.added_symbols)),
     })
     vi.mocked(settingsApi.get).mockResolvedValue({
       values: {
@@ -102,9 +107,14 @@ describe('ProjectsPage streak summaries', () => {
     await flushPromises()
 
     expect(projectsApi.globalStreak).toHaveBeenCalledOnce()
+    expect(wrapper.get('#project-search').attributes('placeholder')).toBe('Поиск по проектам и этапам')
     expect(wrapper.find('.workspace-summaries').exists()).toBe(true)
     expect(wrapper.findAll('.workspace-summary')).toHaveLength(2)
     expect(wrapper.get('.workspace-summary--today').text()).toContain('1,530 символов')
+    await wrapper.get('.workspace-summary--today').trigger('click')
+    expect(wrapper.get('dialog .projects').text()).toContain('Рукопись')
+    expect(wrapper.get('dialog .day-detail').text()).toContain('1,530')
+    await wrapper.get('dialog').trigger('cancel')
     expect(wrapper.get('.workspace-summary--streak').text()).toContain('4 дн.')
     expect(wrapper.get('.workspace-summary--streak').text()).toContain('Максимум: 9')
     expect(wrapper.get('.project-card__streak').attributes('aria-label')).toContain('2 дн.')
@@ -427,7 +437,7 @@ describe('ProjectsPage streak summaries', () => {
     expect(projectsApi.list).toHaveBeenCalledOnce()
     expect(useNotificationsStore().notifications).toContainEqual(expect.objectContaining({
       kind: 'success',
-      message: 'Синхронизировано: 1 проектов, 0 источников. Добавлено: 100 символов.',
+      message: 'Синхронизировано проектов — 1, этапов — 0. Добавлено: 100 символов.',
     }))
     const cloud = useCloudSessionStore()
     // A background upload must not hide a foreground request behind a disabled button.

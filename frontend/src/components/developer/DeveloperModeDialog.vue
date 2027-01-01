@@ -289,10 +289,10 @@ watch(() => props.open, (open) => {
             <select v-model="streak.type" @change="selectStreakType">
               <option value="global">{{ t('Глобальный') }}</option>
               <option value="project">{{ t('Проект') }}</option>
-              <option value="stage">{{ t('Источник') }}</option>
+              <option value="stage">{{ t('Этап') }}</option>
             </select>
           </label>
-          <label v-if="streak.type !== 'global'">{{ streak.type === 'project' ? t('Проект') : t('Источник') }}
+          <label v-if="streak.type !== 'global'">{{ streak.type === 'project' ? t('Проект') : t('Этап') }}
             <select v-model="streak.targetId">
               <option v-for="target in visibleStreakTargets" :key="target.id" :value="target.id">{{ target.name }}</option>
             </select>

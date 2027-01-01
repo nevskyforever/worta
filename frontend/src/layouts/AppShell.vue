@@ -372,13 +372,12 @@ async function refreshWritingDay(): Promise<void> {
   if (writingDayRefreshInFlight) return
   writingDayRefreshInFlight = true
   try {
-    // The backend owns the custom start-of-day rule. Polling this lightweight
-    // summary keeps an already open workspace in sync even when no user
-    // action happens at the writing-day boundary.
-    const summary = await projectsApi.today()
+    // Poll the writing clock without reading projects and rebuilding a
+    // month of activity when the writing day hasn't changed.
+    const day = await projectsApi.currentWritingDay()
     const previousDay = lastWritingDay
-    lastWritingDay = summary.date
-    if (previousDay !== null && previousDay !== summary.date) {
+    lastWritingDay = day
+    if (previousDay !== null && previousDay !== day) {
       // The global read commits the writing-day changes for every project.
       // Let the project views see that transaction on their first refresh.
       await refreshGlobalStreak()

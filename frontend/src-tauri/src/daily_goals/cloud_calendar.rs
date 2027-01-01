@@ -13,15 +13,16 @@ fn collect(
     stock: u64,
 ) -> Result<(Groups, BTreeSet<i64>), String> {
     let history = crate::game_sync::FreezeHistory::current(db, account)?;
+    let preferences = crate::streak_preferences::read(db)?;
     let mut query = db.prepare(
         "SELECT p.id, NULL, p.payload_json, p.payload_json FROM projects p
          JOIN cloud_sync_project_bindings b ON b.project_id=p.id
-         WHERE b.account_id=?1 AND p.status IN ('активен','active') AND p.infinite=0
+         WHERE b.account_id=?1 AND p.status IN ('активен','active')
          UNION ALL
          SELECT p.id,s.id,s.payload_json,json_remove(p.payload_json,'$.stages','$.progress_entries') FROM stages s
          JOIN projects p ON p.id=s.project_id JOIN cloud_sync_project_bindings b ON b.project_id=p.id
          WHERE b.account_id=?1 AND p.status IN ('активен','active')
-         AND s.status IN ('активен','active') AND s.infinite=0"
+         AND s.status IN ('активен','active')"
     ).map_err(|e|e.to_string())?;
     let rows = query
         .query_map([account], |r| {
@@ -39,10 +40,7 @@ fn collect(
         let (project, stage, raw, parent) = row.map_err(|e| e.to_string())?;
         let entity: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
         let parent: Value = serde_json::from_str(&parent).map_err(|e| e.to_string())?;
-        if entity["streak_enabled"] == false || !has_own_plan(&entity) {
-            continue;
-        }
-        if stage.is_some() && parent["streak_enabled"] != false && has_own_plan(&parent) {
+        if !calendar_source(&entity, stage.is_some().then_some(&parent)) {
             continue;
         }
         let Some(view) = history.display(db, account, &project, stage.as_deref())? else {
@@ -54,7 +52,9 @@ fn collect(
         let Some(last) = streak_summary(view.fields.get("streaks")).0 else {
             continue;
         };
-        let end = deadline(&entity).unwrap_or(today).min(today);
+        let Some(end) = calendar_end(&entity, &preferences, last, today) else {
+            continue;
+        };
         if last >= end || today - last > 10_000 {
             continue;
         }
@@ -63,7 +63,7 @@ fn collect(
         // Don't manufacture progress. Each planned day has to be proved by
         // text already present on that date, before considering inventory.
         let mut missed = last + 1;
-        while missed <= today && view.plan.earned(&entity, missed) {
+        while missed <= end && has_own_plan(&entity) && view.plan.earned(&entity, missed) {
             groups
                 .entry((missed, false, project.clone()))
                 .or_default()

@@ -76,7 +76,7 @@ export function shopOffer(state: AccountGameBase, index: number) {
 export function applyOnlineGame(previous: OnlineGame | undefined, event: AccountGameEvent,
   descriptor: AccountDescriptor, user: string, source?: ProjectGameEvent): OnlineGame {
   const h = event.header
-  if (event.version === 23 || event.action.kind === 'auto_freeze' || event.action.kind === 'planned_day' || previous?.resolutionPending || h.parents.length > 1 || h.revision !== (previous?.head.revision ?? 0) + 1
+  if (event.version === 23 || event.version === 24 || event.action.kind === 'auto_freeze' || event.action.kind === 'planned_day' || previous?.resolutionPending || h.parents.length > 1 || h.revision !== (previous?.head.revision ?? 0) + 1
     || h.parents[0] !== previous?.head.event_id || (previous ? event.action.kind === 'genesis' : event.action.kind !== 'genesis'))
     throw new Error('unsupported_game_history')
   return accountProjection(previous, event, descriptor, user, source)
@@ -84,7 +84,7 @@ export function applyOnlineGame(previous: OnlineGame | undefined, event: Account
 
 export function appendOnlineGame(history: OnlineGameHistory<OnlineGame>, event: AccountGameEvent,
   descriptor: AccountDescriptor, user: string, source?: ProjectGameEvent, activity?: OnlineProgress) {
-  const grouped = event.version === 23 || event.action.kind === 'auto_freeze' || event.action.kind === 'planned_day'
+  const grouped = event.version === 23 || event.version === 24 || event.action.kind === 'auto_freeze' || event.action.kind === 'planned_day'
   if (grouped && !activity) throw new Error('unsupported_game_history')
   return history.append(event, descriptor.server_sequence, (previous, merge) => {
     const next = grouped || event.action.kind === 'resolution' || event.action.kind === 'merge' || event.action.kind === 'adopt_local'

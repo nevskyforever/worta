@@ -49,6 +49,23 @@ describe('progress authority production orchestration',()=>{
   await expect(runtime.uploadProgress('a',DEVICE)).rejects.toThrow('lost_response');expect(await runtime.uploadProgress('a',DEVICE)).toBe(1)
   expect(push.mock.calls[0]).toEqual(push.mock.calls[1]);expect(push.mock.calls[0]![2][0]!.object.crypto_version).toBe(1)
  })
+ it('checks activity readers before sending editing evidence and pins the same version on retry', async () => {
+  const { runtime } = await setup()
+  const event = structuredClone(fixture.examples[0]!.event) as ProgressEvent
+  event.entries[0]!.edited_symbols = 40
+  const frame = [...await frameProgressEvent(event)]
+  const row = { event, frame, nonce: Array(24).fill(0), ciphertext: Array(32).fill(1) }
+  vi.mocked(invoke).mockResolvedValue([row])
+  const ready = vi.spyOn(encryptedSyncV3Api, 'gameReaderGate').mockResolvedValue({ ready: false, missing_devices: 1 })
+  const push = vi.spyOn(encryptedSyncV3Api, 'pushProgress').mockResolvedValue({ protocol_version: 3, encrypted_sync_version: 3,
+    results: [{event_id: event.header.event_id, server_sequence: 5, duplicate: true}], current_cursor: 5 })
+  await expect(runtime.uploadProgress('a', DEVICE)).rejects.toThrow('game_readers_not_ready')
+  expect(push).not.toHaveBeenCalled()
+  ready.mockResolvedValue({ ready: true, missing_devices: 0 })
+  expect(await runtime.uploadProgress('a', DEVICE)).toBe(1)
+  expect(ready).toHaveBeenLastCalledWith('token', 24)
+  expect(push).toHaveBeenCalledWith('token', DEVICE, expect.any(Array), 24)
+ })
  it('applies the next progress owner after a blocked first page',async()=>{
   const {runtime}=await setup()
   const event=fixture.examples[0]!.event as ProgressEvent

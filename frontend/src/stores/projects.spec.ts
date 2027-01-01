@@ -2,6 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { projectsApi } from '@/api/projects'
+import { getProgressRepository } from '@/infrastructure/projects/progressRepository'
 import { projectFixture } from '@/test/fixtures'
 
 import { useProjectsStore } from './projects'
@@ -88,6 +89,29 @@ describe('projects store', () => {
     expect(projectsApi.get).toHaveBeenCalledWith(initial.id)
     expect(result).toEqual(updated)
     expect(store.currentProject).toEqual(updated)
+  })
+
+  it('forwards a manual edit with an unchanged total and the expected stage heads', async () => {
+    const project = projectFixture()
+    const entry = {
+      id: 'edit-1', new_total: 25_000, new_total_symbols: 25_000,
+      added: 0, added_symbols: 0, added_progress: 0, edited_symbols: 42,
+      created_at: '2026-08-15T12:00:00',
+    }
+    const add = vi.spyOn(getProgressRepository(), 'add').mockResolvedValue({
+      project, entry, added_symbols: 0, game: null, warning: null,
+    })
+    const store = useProjectsStore()
+
+    const result = await store.recordProgress(project.id, {
+      stage_id: 'stage-1', new_total: 25_000, edited_symbols: 42, expected_heads: ['head-1'],
+    })
+
+    expect(add).toHaveBeenCalledWith({
+      kind: 'manual', projectId: project.id, stageId: 'stage-1', newTotal: 25_000,
+      editedSymbols: 42, expectedHeads: ['head-1'],
+    })
+    expect(result?.entry.edited_symbols).toBe(42)
   })
 
   it('applies an authoritative progress result without client-side calculations', async () => {

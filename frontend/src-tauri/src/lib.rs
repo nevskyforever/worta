@@ -58,6 +58,7 @@ mod remembered_session;
 mod search;
 mod sqlite;
 mod stage_sync;
+mod streak_preferences;
 mod streaks;
 mod sync_compatibility;
 mod sync_work;
@@ -4589,6 +4590,13 @@ fn get_settings() -> Result<serde_json::Map<String, serde_json::Value>, String> 
             .map_err(|error| format!("Некорректное значение настройки {key}: {error}"))?;
         values.insert(key, parsed);
     }
+    if values.contains_key("streak_change_day") {
+        // Read-only, including the developer clock. Not a shared preference.
+        values.insert(
+            "streak_writing_day".into(),
+            serde_json::Value::String(streaks::logical_writing_day(&connection)?),
+        );
+    }
     Ok(values)
 }
 
@@ -4604,7 +4612,7 @@ fn set_settings(
 
 fn commit_settings(
     connection: &mut rusqlite::Connection,
-    values: serde_json::Map<String, serde_json::Value>,
+    mut values: serde_json::Map<String, serde_json::Value>,
     expected: Option<serde_json::Map<String, serde_json::Value>>,
 ) -> Result<(), String> {
     let transaction = connection
@@ -4629,8 +4637,8 @@ fn commit_settings(
             }
         }
     }
-    for (key, value) in values {
-        let encoded = serde_json::to_string(&value).map_err(|error| error.to_string())?;
+    let write = |key: &str, value: &serde_json::Value| -> Result<(), String> {
+        let encoded = serde_json::to_string(value).map_err(|error| error.to_string())?;
         transaction
             .execute(
                 concat!(
@@ -4640,6 +4648,14 @@ fn commit_settings(
                 rusqlite::params![key, encoded],
             )
             .map_err(|error| error.to_string())?;
+        Ok(())
+    };
+    if let Some(start) = values.remove("start_day_time") {
+        write("start_day_time", &start)?;
+    }
+    streak_preferences::prepare(&transaction, &mut values)?;
+    for (key, value) in values {
+        write(&key, &value)?;
     }
     transaction.commit().map_err(|error| error.to_string())
 }
@@ -4800,6 +4816,7 @@ impl<'de> Deserialize<'de> for MetadataDeadline {
 struct AddProjectProgressCommand {
     project_id: String,
     new_total: f64,
+    edited_symbols: Option<u64>,
     #[serde(default)]
     expected_heads: Option<Vec<String>>,
 }
@@ -4810,6 +4827,7 @@ struct AddStageProgressCommand {
     project_id: String,
     stage_id: String,
     new_total: f64,
+    edited_symbols: Option<u64>,
     #[serde(default)]
     expected_heads: Option<Vec<String>>,
 }
@@ -6203,6 +6221,7 @@ fn add_project_progress(command: AddProjectProgressCommand) -> Result<serde_json
         command.project_id,
         None,
         command.new_total,
+        command.edited_symbols,
         command.expected_heads,
     )
 }
@@ -6218,6 +6237,7 @@ fn add_stage_progress(command: AddStageProgressCommand) -> Result<serde_json::Va
         command.project_id,
         Some(command.stage_id),
         command.new_total,
+        command.edited_symbols,
         command.expected_heads,
     )
 }
@@ -6243,6 +6263,7 @@ fn add_progress_sqlite(
     project_id: String,
     stage_id: Option<String>,
     submitted_total: f64,
+    edited_symbols: Option<u64>,
     expected_heads: Option<Vec<String>>,
 ) -> Result<serde_json::Value, String> {
     let mut connection = open_projects_database()?;
@@ -6301,7 +6322,12 @@ fn add_progress_sqlite(
     let next_symbols = convert_to_symbols(total, &entity.unit)?;
     let previous_symbols = convert_to_symbols(previous, &entity.unit)?;
     let delta = next_symbols - previous_symbols;
-    if delta.abs() < 0.009 {
+    if let Some(edited) = edited_symbols {
+        // The separate manual editing action must never overwrite a stale total.
+        if !(1..=1_000_000_000).contains(&edited) || delta != 0.0 || method != "manual" {
+            return Err("invalid_progress_payload".into());
+        }
+    } else if delta.abs() < 0.009 {
         return Err("Значение не изменилось.".to_string());
     }
     let entry_id = new_note_id()?;
@@ -6325,6 +6351,13 @@ fn add_progress_sqlite(
     let mut entry = serde_json::json!({"id": entry_id, "new_total": total, "new_total_symbols": next_symbols, "added": total - previous, "added_symbols": delta, "added_progress": added_progress, "created_at": now});
     if let Some(day) = &day {
         entry["writing_day"] = serde_json::json!(day);
+    }
+    if let Some(edited) = edited_symbols {
+        let writing_day = streaks::logical_writing_day_at(&tx, &now)?;
+        if streak_preferences::effective(&tx, &writing_day)?.is_none() {
+            return Err("invalid_progress_payload".into());
+        }
+        entry["edited_symbols"] = edited.into();
     }
     let mut payload = entity.payload;
     let entries = payload
@@ -6394,7 +6427,7 @@ fn add_progress_sqlite(
             stage_id.as_deref(),
             day,
             &now,
-            delta > 0.0,
+            delta,
         )?
     } else {
         Vec::new()
@@ -6404,7 +6437,11 @@ fn add_progress_sqlite(
         .map(|stage| format!("stage:{project_id}:{stage}"))
         .unwrap_or_else(|| format!("project:{project_id}"));
     let event_id = format!("progress-added:{entry_id}");
-    tx.execute("INSERT OR IGNORE INTO domain_events(event_id,event_type,project_id,stage_id,progress_id,delta_symbols,context_json,created_at) VALUES(?1,'ProgressAdded',?2,?3,?4,?5,?6,?7)", rusqlite::params![event_id, project_id, stage_id, entry_id, delta, serde_json::json!({"source":"desktop","version":1,"key":game_key,"project_progress":payload["progress"]}).to_string(), now]).map_err(|error| error.to_string())?;
+    let mut context = serde_json::json!({"source":"desktop","version":1,"key":game_key,"project_progress":payload["progress"]});
+    if handled && stage_id.is_some() {
+        game_writer::pin_stage_progress(&tx, &project_id, &mut context)?;
+    }
+    tx.execute("INSERT OR IGNORE INTO domain_events(event_id,event_type,project_id,stage_id,progress_id,delta_symbols,context_json,created_at) VALUES(?1,'ProgressAdded',?2,?3,?4,?5,?6,?7)", rusqlite::params![event_id, project_id, stage_id, entry_id, delta, context.to_string(), now]).map_err(|error| error.to_string())?;
     let (game, warning) = if local_day.is_some() {
         match game::settle_local_progress(&mut tx, &event_id, &project_id, delta, rewards) {
             Ok(game) => (game, None),

@@ -221,22 +221,60 @@ try {
     return view
   }
   let writer = await openWriter()
-  assert.equal(await page.locator('.metric-card').count(), 13)
-  const days = await page.locator('.timeline-row').count()
+  const stats = page.locator('.statistics-workspace')
+  assert.equal(await stats.locator('.overview [data-metric]').count(), 4)
+  assert.equal(await stats.locator('.groups [data-metric]').count(), 9)
+  const historyToggle = stats.locator('details.history summary')
+  await historyToggle.click()
+  await stats.locator('.timeline-row').first().waitFor()
+  const days = await stats.locator('.timeline-row').count()
   assert.ok(days > 0)
-  await page.locator(days === 1 ? '.progress-chart circle' : '.progress-chart polyline').waitFor()
+  await stats.locator('.plot svg[role="img"]').waitFor()
+  await stats.locator('.plot .dot.selected').waitFor()
+  // A flat line can have a zero-height SVG bounding box.
+  if (days > 1) await stats.locator('.plot polyline').waitFor({ state: 'attached' })
   assert.equal(await writer.locator('.history-table tbody tr:first-child td:first-child').innerText(),
-    await page.locator('.timeline-row:last-child span').first().innerText())
+    await stats.locator('.timeline-row:last-child time').innerText())
+  await historyToggle.click()
+  await stats.locator('.modes button').last().click()
+  assert.equal(await stats.locator('.modes button').last().getAttribute('aria-pressed'), 'true')
+  await stats.locator('.modes button').first().click()
   assert.ok(await writer.locator('.history-table tbody tr').count() > 0)
+  // Compare the visible card edges, not just the stretched grid tracks.
+  const viewport = page.viewportSize()
+  await page.evaluate(async () => {
+    await import('/src/theme/tokens.css')
+    await import('/src/theme/global.css')
+  })
+  await page.setViewportSize({ width: 1120, height: 760 })
+  const cardEdges = () => stats.evaluate(section => {
+    const edges = selector => {
+      const { top, bottom, left, right, width } = section.querySelector(selector).getBoundingClientRect()
+      return { top, bottom, left, right, width }
+    }
+    return {
+      history: edges('.progress-body'), table: edges('.history-table-wrap'),
+      summary: edges('.summary'), chart: edges('.timeline-layout'),
+    }
+  })
+  const wide = await cardEdges()
+  assert.ok(wide.history.right < wide.summary.left)
+  assert.ok(Math.abs(wide.history.width - wide.summary.width) <= 1)
+  assert.ok(Math.abs(wide.history.top - wide.summary.top) <= 1)
+  assert.ok(Math.abs(wide.table.bottom - wide.summary.bottom) <= 1)
+  assert.ok(wide.chart.top > wide.summary.bottom)
+  await page.setViewportSize({ width: 390, height: 760 })
+  const narrow = await cardEdges()
+  assert.ok(narrow.table.bottom < narrow.summary.top)
+  assert.ok(narrow.summary.bottom < narrow.chart.top)
+  if (viewport) await page.setViewportSize(viewport)
   if (process.env.WORTA_TEST_SCREENSHOTS && fixture.stageId) {
     await page.setViewportSize({width: 1088, height: 2850})
     await page.evaluate(async () => {
-      await import('/src/theme/tokens.css')
-      await import('/src/theme/global.css')
       document.documentElement.dataset.theme = 'dark'
     })
     await page.locator('.timeline-layout').scrollIntoViewIfNeeded()
-    await page.locator('.timeline-bars--visible').waitFor({timeout: 5000})
+    await stats.locator('.plot .dot.selected').waitFor({timeout: 5000})
     for (const [section, name] of [['.progress-workspace', 'history'], ['.statistics-workspace', 'statistics']]) {
       await page.locator(section).screenshot({path: `${process.env.WORTA_TEST_SCREENSHOTS}/${name}.png`, animations: 'disabled'})
     }

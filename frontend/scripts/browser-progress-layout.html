@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ru" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>worta · История и статистика</title>
+</head>
+<body>
+  <div class="app-shell app-shell--sidebar-collapsed">
+    <main id="app" class="app-main"></main>
+  </div>
+  <script type="module">
+    import { createApp } from 'vue'
+    import { createPinia } from 'pinia'
+    import { createMemoryHistory, createRouter } from 'vue-router'
+    import { IonicVue } from '@ionic/vue'
+    import '@ionic/vue/css/core.css'
+    import '@ionic/vue/css/normalize.css'
+    import '@ionic/vue/css/structure.css'
+    import '@ionic/vue/css/typography.css'
+    import '../src/theme/tokens.css'
+    import '../src/theme/global.css'
+    import { projectFixture } from '../src/test/fixtures'
+    import { calculateLocalStatistics } from '../src/services/statisticsAdapter'
+    import { useLocaleStore } from '../src/stores/locale'
+    import { projectsApi } from '../src/api/projects'
+    import { documentsApi } from '../src/api/documents'
+    import { integrationsApi } from '../src/api/integrations'
+    import { settingsApi } from '../src/api/settings'
+    import ProjectDetailPage from '../src/pages/ProjectDetailPage.vue'
+
+    const params = new URLSearchParams(location.search)
+    const manual = params.has('manual')
+    const narrow = matchMedia('(max-width: 61.99rem)')
+    const layout = () => document.querySelector('.app-shell').classList.toggle('app-shell--bottom', narrow.matches)
+    narrow.addEventListener('change', layout)
+    layout()
+    let total = 0
+    const entries = Array.from({ length: Number(params.get('count') ?? 15) }, (_, index) => {
+      const day = new Date(Date.UTC(2026, 7, 10 + Math.floor(index * 2 / 5))).toISOString().slice(0, 10)
+      const added = index % 4 === 1 ? -5 : 120 + index * 10
+      total += added
+      return { id: String(index), created_at: day, writing_day: day, added, added_symbols: added, new_total: total }
+    })
+    const stage = projectFixture({
+      id: 'stage', parent_project_id: 'project', name: 'Первая глава', total, max_streak: 5,
+      progress_entries: entries, work_method: manual ? 'manual' : 'app',
+    })
+    const project = projectFixture({ id: 'project', total, stages: [stage], stages_enabled: true, streak_enabled: false })
+    projectsApi.get = async () => project
+    projectsApi.statistics = async (_, stageId) => calculateLocalStatistics(project, stageId)
+    documentsApi.get = async () => ({ project_id: project.id, stage_id: stage.id, has_content: true, symbols: total })
+    integrationsApi.getProjectSyncs = async () => ({ syncs: [] })
+    settingsApi.get = async () => ({ values: { global_streak: true } })
+
+    // Mount the production page so Vue compiles and scopes its slots as in Desktop.
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { name: 'projects', path: '/projects' },
+        { name: 'project-detail', path: '/projects/:projectId', component: ProjectDetailPage },
+        { name: 'stage-detail', path: '/projects/:projectId/stages/:stageId', component: ProjectDetailPage },
+        { name: 'project-notes', path: '/projects/:projectId/notes' },
+        { name: 'project-map', path: '/projects/:projectId/map' },
+      ],
+    })
+    await router.push(manual ? '/projects/project' : '/projects/project/stages/stage')
+    const pinia = createPinia()
+    useLocaleStore(pinia).language = 'ru'
+    createApp(ProjectDetailPage).use(IonicVue).use(pinia).use(router).mount('#app')
+  </script>
+</body>
+</html>

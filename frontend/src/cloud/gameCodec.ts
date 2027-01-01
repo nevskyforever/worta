@@ -55,9 +55,11 @@ export interface ProjectGameHeader extends GameHeader {
   bootstrap_id: string; metadata_event_id: string; stage_event_ids: string[]
 }
 export interface AccountGameHeader extends GameHeader { scope: 'account'; entity_type: 'account_game' }
+export interface StageProgressHead { stage_id: string; progress_event_id: string }
 export type ProjectGameAction =
   | { kind: 'genesis' | 'adopt_local'; base: StreakBase; completion_claimed: boolean }
-  | { kind: 'writing'; progress_event_id: string; progress_entity_id: string; fact: ProgressFact
+  | { kind: 'writing'; progress_event_id: string; progress_entity_id: string; fact: ProgressFact; activity_threshold?: number | null; rewards_enabled?: boolean
+      stage_progress?: StageProgressHead[]
       inspiration: string; writing_bonus: string; coin_coefficient: string; experience_coefficient: string; reward: GameReward }
   | { kind: 'completion'; completion_id: string; progress_event_id: string; progress_entity_id: string; total_symbols: string; reward: GameReward }
   | { kind: 'streak'; writing_day: string; progress_event_ids: string[]; before: StreakBase; after: StreakBase; reward: GameReward }
@@ -77,7 +79,7 @@ export type AccountGameAction =
   | QuestAction & {started_at:string | null}
   | AwardAction
   | { kind: 'genesis' | 'adopt_local'; base: AccountGameBase }
-  | { kind: 'reward'; reward_id: string; project_id: string; project_action_id: string; reward: GameReward; streak_days?: number; utc_offset_minutes?: number }
+  | { kind: 'reward'; reward_id: string; project_id: string; project_action_id: string; reward: GameReward; streak_days?: number; utc_offset_minutes?: number; goal_symbols?: string }
   | { kind: 'creative_surge'; before_inspiration: string }
   | { kind: 'skill'; skill_id: keyof AccountGameBase['skills']; points: number; before_available: number }
   | { kind: 'inventory'; operation: 'buy' | 'sell' | 'use'; category: string; item_id: string; count: number; unit_price: string; before_count: number; after_count: number; coins_delta: string; result?: string | ItemEffects['draws'] }
@@ -86,8 +88,8 @@ export type AccountGameAction =
   | { kind: 'compensation'; target_action_id: string; reward: GameReward }
   | { kind: 'resolution'; selected_event_id: string }
   | { kind: 'merge'; selected_event_id: string }
-export interface ProjectGameEvent { version: 1; header: ProjectGameHeader; action: ProjectGameAction }
-export interface AccountGameEvent { version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23; header: AccountGameHeader; action: AccountGameAction }
+export interface ProjectGameEvent { version: 1 | 24; header: ProjectGameHeader; action: ProjectGameAction }
+export interface AccountGameEvent { version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24; header: AccountGameHeader; action: AccountGameAction }
 export type GameEvent = ProjectGameEvent | AccountGameEvent
 export class GameCodecError extends Error { constructor(readonly code: string) { super(code) } }
 function fail(code = 'invalid_game_payload'): never { throw new GameCodecError(code) }
@@ -353,14 +355,30 @@ function base(v: unknown, version: unknown, allowDebt = false) {
   if (amount(b.health) > amount(b.max_health) || !integer(b.productive_actions) || !['absent', 'none', 'unexpected_idea'].includes(String(b.creative_event_pending))) fail()
 }
 const COMMON = ['account_id', 'device_id', 'event_id', 'entity_id', 'parents', 'revision', 'updated_at', 'rule', 'scope']
+function validateStageProgress(action: Record<string, unknown>) {
+  const rows = action.stage_progress
+  if (!Array.isArray(rows) || !rows.length || rows.length > GAME_LIMITS.freezeTargets) fail()
+  let previous = '', current = false
+  const ids = new Set<string>()
+  for (const row of rows) {
+    const { stage_id, progress_event_id } = exact(row, ['stage_id', 'progress_event_id'])
+    if (!identity(stage_id) || stage_id <= previous || !uuid(progress_event_id) || ids.has(progress_event_id)) fail()
+    ids.add(progress_event_id)
+    if (progress_event_id === action.progress_event_id && action.progress_entity_id === 'stage:' + stage_id) current = true
+    previous = stage_id
+  }
+  if (!current) fail()
+}
+
 export function validateGameEvent(value: unknown): asserts value is GameEvent {
   const e = exact(value, ['version', 'header', 'action']), raw = e.header as Record<string, unknown>
   const project = raw?.scope === 'project'
   const h = exact(raw, project ? [...COMMON, 'project_id', 'stage_id', 'bootstrap_id', 'metadata_event_id', 'stage_event_ids'] : [...COMMON, 'entity_type'])
   if (!(e.version === 1 || (e.version === 5 || e.version === 7 || e.version === 8 || e.version === 9 || e.version === 10 || e.version === 11 || e.version === 12 || e.version === 13 || e.version === 14 || e.version === 15 || e.version === 16 || e.version === 18 || e.version === 19) && h.scope === 'account'
     && ['genesis','adopt_local'].includes(String((e.action as Record<string,unknown>)?.kind))
+    || project && h.rule === 'native-game-v1' && e.version === 24 && (e.action as Record<string, unknown>)?.kind === 'writing'
     || h.scope === 'account' && h.rule === 'native-game-v1' && (
-    e.version === 23 && ['reward','global_streak'].includes(String((e.action as Record<string, unknown>)?.kind))
+    (e.version === 23 || e.version === 24) && ['reward','global_streak'].includes(String((e.action as Record<string, unknown>)?.kind))
     || e.version === 22 && ['auto_freeze','planned_day'].includes(String((e.action as Record<string, unknown>)?.kind))
     || (e.version === 20 || e.version === 21) && (e.action as Record<string, unknown>)?.kind === 'merge'
     || e.version === 2 && (e.action as Record<string, unknown>)?.kind === 'global_streak'
@@ -400,10 +418,22 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
     switch (a.kind) {
       case 'genesis': case 'adopt_local': exact(a, ['kind', 'base', 'completion_claimed']); streak(a.base); if (typeof a.completion_claimed !== 'boolean') fail(); break
       case 'writing': {
-        exact(a, ['kind', 'progress_event_id', 'progress_entity_id', 'fact', 'inspiration', 'writing_bonus', 'coin_coefficient', 'experience_coefficient', 'reward'])
-        if (!uuid(a.progress_event_id) || a.progress_entity_id !== (h.stage_id === null ? 'project' : `stage:${h.stage_id}`)) fail()
-        const f = exact(a.fact, ['entry_id', 'new_total', 'delta', 'unit', 'occurred_at', 'writing_time', 'writing_day'])
-        if (!identity(f.entry_id) || !['symbols', 'A4', 'author_list', 'ficbook_pages'].includes(String(f.unit)) || !day(f.writing_day) || !timestamp(f.occurred_at) || f.writing_time !== null || amount(f.delta) <= 0n) fail()
+        const activity = e.version === 24
+        const aggregate = activity && h.stage_id === null && Object.hasOwn(a, 'stage_progress')
+        exact(a, ['kind', 'progress_event_id', 'progress_entity_id', 'fact', 'inspiration', 'writing_bonus', 'coin_coefficient', 'experience_coefficient', 'reward',
+          ...(activity ? ['activity_threshold', 'rewards_enabled'] : []), ...(aggregate ? ['stage_progress'] : [])])
+        if (activity && typeof a.rewards_enabled !== 'boolean') fail()
+        if (activity && a.activity_threshold !== null && (!integer(a.activity_threshold, 1_000_000_000) || !a.activity_threshold)) fail()
+        if (!uuid(a.progress_event_id)) fail()
+        if (aggregate) validateStageProgress(a)
+        else if (a.progress_entity_id !== (h.stage_id === null ? 'project' : `stage:${h.stage_id}`)) fail()
+        const edited = activity && !!a.fact && Object.hasOwn(a.fact, 'edited_symbols')
+        const f = exact(a.fact, ['entry_id', 'new_total', 'delta', 'unit', 'occurred_at', 'writing_time', 'writing_day', ...(edited ? ['edited_symbols'] : [])])
+        const delta = amount(f.delta, activity)
+        if (edited && (!integer(f.edited_symbols, 1_000_000_000) || !f.edited_symbols
+          || BigInt(f.edited_symbols) * 1_000_000n < (delta < 0n ? -delta : delta))) fail()
+        if (!identity(f.entry_id) || !['symbols', 'A4', 'author_list', 'ficbook_pages'].includes(String(f.unit)) || !day(f.writing_day) || !timestamp(f.occurred_at) || f.writing_time !== null
+          || (activity ? !delta && !edited : delta <= 0n)) fail()
         amount(f.new_total); if (amount(a.inspiration) > 100000000n) fail(); amount(a.writing_bonus); amount(a.coin_coefficient); amount(a.experience_coefficient); reward(a.reward); break
       }
       case 'completion': exact(a, ['kind', 'completion_id', 'progress_event_id', 'progress_entity_id', 'total_symbols', 'reward']); if (!uuid(a.progress_event_id) || a.progress_entity_id !== (h.stage_id === null ? 'project' : `stage:${h.stage_id}`) || a.completion_id !== `completion:${canonical([h.project_id, h.stage_id])}`) fail(); amount(a.total_symbols); reward(a.reward); break
@@ -420,7 +450,11 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
         break
       case 'reward': {
         const keys = ['kind', 'reward_id', 'project_id', 'project_action_id', 'reward']
-        if (e.version === 23) {
+        if (e.version === 24) {
+          keys.push('goal_symbols')
+          amount(a.goal_symbols)
+        }
+        if (e.version === 23 || e.version === 24) {
           keys.push('streak_days', 'utc_offset_minutes')
           if (!integer(a.streak_days, GAME_LIMITS.days) || !Number.isSafeInteger(a.utc_offset_minutes)
             || Math.abs(Number(a.utc_offset_minutes)) > 840) fail()
@@ -497,7 +531,7 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
             || typeof a.result !== 'string' || !sessionTime(a.result) || !timedEffect(a.item_id, a.result)) fail()
         }
         if ((a.operation === 'use' && e.version !== 4 && e.version !== 15 && e.version !== 16 && e.version !== 17) || !['buy', 'sell', 'use'].includes(String(a.operation)) || !identity(a.category) || !identity(a.item_id) || !integer(a.count, 10000) || Number(a.count) < 1 || !integer(a.before_count, 10000) || !integer(a.after_count, 10000) || a.after_count !== Number(a.before_count) + (a.operation === 'buy' ? Number(a.count) : -Number(a.count))) fail(); amount(a.unit_price); amount(a.coins_delta, true); break
-      case 'global_streak': exact(a, ['kind', 'writing_day', 'project_action_ids', 'before', 'after', 'reward']); if (!day(a.writing_day)) fail(); heads(a.project_action_ids, e.version !== 2); if (e.version === 23 && a.project_action_ids.length !== 1) fail(); streak(a.before); streak(a.after); reward(a.reward); if (e.version === 2) validateLoss(a); break
+      case 'global_streak': exact(a, ['kind', 'writing_day', 'project_action_ids', 'before', 'after', 'reward']); if (!day(a.writing_day)) fail(); heads(a.project_action_ids, e.version !== 2); if ((e.version === 23 || e.version === 24) && a.project_action_ids.length !== 1) fail(); streak(a.before); streak(a.after); reward(a.reward); if (e.version === 2) validateLoss(a); break
       case 'freeze': exact(a, ['kind', 'writing_day', 'project_id', 'project_action_id', 'before_count', 'after_count', 'before', 'after']); if (!day(a.writing_day) || !integer(a.before_count, 10000) || Number(a.before_count) < 1 || a.after_count !== Number(a.before_count) - 1) fail(); if (a.project_id === null ? a.project_action_id !== null || a.before === null || a.after === null : !identity(a.project_id) || !uuid(a.project_action_id) || a.before !== null || a.after !== null) fail(); if (a.project_id === null) { streak(a.before); streak(a.after) } break
       default: fail('game_action_unsupported')
     }

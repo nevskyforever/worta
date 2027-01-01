@@ -4,7 +4,8 @@ import type { ProgressEvent } from '@/cloud/progressCodec'
 import { transitionProgressBranches } from '@/cloud/progressTransition'
 import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp'
 import { gameActionId, transitionGame, type ProjectGameState } from '@/cloud/gameProjectTransition'
-import { completionLength, localStreakView, priorDayProgress, streakGrowth, writingGrowth, type StreakPlan } from './streakGrowth'
+import { completionLength, localWritingDay, priorDayActivity, priorDayProgress, projectOwnsStageStreak,
+  stageBalance, streakGrowth, withStageBalances, writingGrowth, type StreakPlan } from './streakGrowth'
 import type { AccountGameBase, AccountGameEvent, ProjectGameEvent, StreakBase } from '@/cloud/gameCodec'
 import type { OnlineGame } from './onlineGame'
 import { coveredByPlan, samePlan, type PlanWrite } from './cumulativePlan'
@@ -17,7 +18,8 @@ export interface OnlineProjectGame {
   state: ProjectGameState
   displayStreak?: StreakBase
   writes?: PlanWrite[]
-  rewardSeries?: { displayStreak: StreakBase; writes: PlanWrite[] }
+  lastGoalDay?: string
+  rewardSeries?: { displayStreak: StreakBase; writes: PlanWrite[]; lastGoalDay?: string }
   history: ProjectGameEvent[]
   resolutionPending?: true
 }
@@ -39,7 +41,11 @@ export class OnlineProgress {
   // Snapshot the earlier day total at the exact progress revision used by
   // Desktop. Later writes and changes of plan cannot justify an earlier bonus.
   private previous = new Map<string, bigint>()
-  private plans = new Map<string, { settings: StreakPlan; streak: StreakBase; sequence: number }>()
+  private activity = new Map<string, bigint>()
+  // Keep the requested day totals instead of pinning every historical
+  // progress snapshot until the corresponding parent project is read.
+  private stageBalances = new Map<string, Map<string, ReturnType<typeof stageBalance> | undefined>>()
+  private plans = new Map<string, { settings: StreakPlan; streak: StreakBase; sequence: number; ownedByParent: boolean }>()
   // Keep calendar days on their account branch, outside the immutable project
   // snapshots used to check rewards. The selected parent survives a merge.
   private readonly calendars = new WeakMap<OnlineGame, Calendar>()
@@ -56,6 +62,14 @@ export class OnlineProgress {
     const stage = structure?.stages.find(value => value.header.entity_id === event.header.stage_id)
     if ('entries' in event)
       for (const id of event.header.parents) this.uses.set(id, (this.uses.get(id) ?? 0) + 1)
+    else if (event.action.kind === 'writing') {
+      for (const row of event.action.stage_progress ?? []) {
+        if (row.progress_event_id === event.action.progress_event_id) continue
+        const days = this.stageBalances.get(row.progress_event_id) ?? new Map()
+        days.set(event.action.fact.writing_day, undefined)
+        this.stageBalances.set(row.progress_event_id, days)
+      }
+    }
     return () => this.append(event, d, metadata, stage)
   }
 
@@ -71,7 +85,8 @@ export class OnlineProgress {
     const key = canonical([h.project_id, h.stage_id])
     const settings = h.stage_id === null ? metadata.metadata : stage?.stage
     if (!settings) reject()
-    if ('action' in event) return this.appendGame(key, event, settings, d.server_sequence)
+    if ('action' in event) return this.appendGame(key, event, settings, d.server_sequence,
+      !!metadata.metadata && projectOwnsStageStreak(metadata.metadata))
     const parents = new Map<string, BrowserProjectProgress>()
     let revision = 0
     for (const id of h.parents) {
@@ -91,7 +106,10 @@ export class OnlineProgress {
     if (retained > 131072) throw new Error('progress_resource_limit')
     if (event.header.operation === 'append') {
       this.previous.set(h.event_id, priorDayProgress(parents.get(event.selected_event_id!)!.entries, event.entries[0]!.writing_day))
+      this.activity.set(h.event_id, priorDayActivity(projection.entries, event.entries[0]!.writing_day))
     }
+    const balances = this.stageBalances.get(h.event_id)
+    if (balances) for (const day of balances.keys()) balances.set(day, stageBalance(projection, day))
     for (const id of parents.keys()) {
       tips.delete(id)
       const uses = this.uses.get(id)
@@ -106,20 +124,50 @@ export class OnlineProgress {
     this.chains.set(key, tips)
   }
 
-  private async appendGame(key: string, event: ProjectGameEvent, settings: StreakPlan, sequence: number) {
+  private planWrite(action: Extract<ProjectGameEvent['action'], {kind:'writing'}>, settings: StreakPlan): PlanWrite {
+    const previous = this.previous.get(action.progress_event_id)
+    const activity = this.activity.get(action.progress_event_id)
+    if (previous === undefined || activity === undefined) reject()
+    const siblings = (action.stage_progress ?? []).filter(row => row.progress_event_id !== action.progress_event_id)
+      .map(row => this.stageBalances.get(row.progress_event_id)?.get(action.fact.writing_day) ?? reject())
+    return { settings, ...withStageBalances(action.fact, previous, activity, siblings), activityThreshold: action.activity_threshold,
+      rewardsEnabled: action.rewards_enabled }
+  }
+
+  private async appendGame(key: string, event: ProjectGameEvent, settings: StreakPlan, sequence: number, aggregateOwner: boolean) {
     const {header: h, action: a} = event
     const history = this.projectGames.get(key) ?? new OnlineGameHistory<Omit<OnlineProjectGame, 'history'>>()
     if (h.scope !== 'project' || this.actions.has(h.event_id)) reject()
     if (a.kind === 'writing' || a.kind === 'completion') {
       const progress = this.sources.get(a.progress_event_id)
-      const tips = this.chains.get(key)
-      if (!progress || !tips || progress.header.entity_id !== a.progress_entity_id
-        || progress.header.project_id !== h.project_id || progress.header.stage_id !== h.stage_id) reject()
+      if (!progress) reject()
+      const aggregate = a.kind === 'writing' && a.stage_progress
+      const stageId = aggregate ? progress.header.stage_id : h.stage_id
+      const tips = this.chains.get(aggregate ? canonical([h.project_id, stageId]) : key)
+      if (!tips || progress.header.entity_id !== a.progress_entity_id
+        || progress.header.project_id !== h.project_id || progress.header.stage_id !== stageId) reject()
       const chain = tips.get(a.progress_event_id)
       if (a.kind === 'writing') {
         if (progress.header.operation !== 'append' || canonical(progress.entries) !== canonical([a.fact])
           || ![...tips.values()].some(tip => !tip.migration && tip.entries.some(value => canonical(value) === canonical(a.fact)))
-          || h.event_id !== await gameActionId(h.account_id, 'writing', [h.project_id,h.stage_id,a.progress_event_id,a.fact.entry_id])) reject()
+          || h.event_id !== await gameActionId(h.account_id, 'writing', [h.project_id,stageId,a.progress_event_id,a.fact.entry_id])) reject()
+        if (aggregate) {
+          if (!aggregateOwner || !stageId) reject()
+          for (const {stage_id, progress_event_id} of aggregate) {
+            const source = this.sources.get(progress_event_id)
+            if (!source || source.header.project_id !== h.project_id || source.header.stage_id !== stage_id
+              || source.header.account_id !== h.account_id || source.header.bootstrap_id !== h.bootstrap_id) reject()
+            if (progress_event_id === a.progress_event_id) continue
+            // Direct append (without prepare) still has the referenced snapshot.
+            const balances = this.stageBalances.get(progress_event_id) ?? new Map()
+            if (!balances.has(a.fact.writing_day)) {
+              const prior = this.snapshots.get(progress_event_id)
+              if (!prior) reject()
+              balances.set(a.fact.writing_day, stageBalance(prior, a.fact.writing_day))
+              this.stageBalances.set(progress_event_id, balances)
+            }
+          }
+        }
       } else if (settings.status !== 'завершен' || !chain || chain.migration
         || (chain.entries.at(-1)?.new_total ?? chain.base_total) !== a.total_symbols
         || h.event_id !== await gameActionId(h.account_id, 'completion', [h.project_id,h.stage_id,a.completion_id])) reject()
@@ -134,7 +182,8 @@ export class OnlineProgress {
         : transitionGame(event, prior?.state) as ProjectGameState
       if (a.kind === 'writing' || a.kind === 'completion') {
         if (a.kind === 'writing' && !this.previous.has(a.progress_event_id)) reject()
-        this.plans.set(h.event_id, { settings: { ...settings }, streak: state.streak, sequence })
+        this.plans.set(h.event_id, { settings: { ...settings }, streak: state.streak, sequence,
+          ownedByParent: aggregateOwner && h.stage_id !== null })
       }
       return { event, state }
     })
@@ -188,29 +237,33 @@ export class OnlineProgress {
         freezes: rows.filter(row => row.frozen).length, lost_day: null, lost_length: 0 } : base
     }
     let anchor: PlanWrite | undefined
+    let lastGoalDay: string | undefined
     for (const {header, action} of history.reverse()) {
       if (action.kind !== 'writing') continue
       const plan = this.plans.get(header.event_id)
-      const previous = this.previous.get(action.progress_event_id)
-      if (!plan || previous === undefined) reject()
+      if (!plan) reject()
       streak = through(streak, action.fact.writing_day)
-      // Desktop resets the planning baseline on a write with tracking off.
+      // Older Desktop versions reset the plan when writing with tracking off.
       // Keep v22 calendar proofs on their historical rules.
-      if (forReward && !plan.settings.streak_enabled) {
+      if (forReward && !plan.settings.streak_enabled && action.activity_threshold === undefined) {
         anchor = undefined
         writes.length = 0
         continue
       }
-      const write = { settings: plan.settings, fact: action.fact, previous }
+      const write = this.planWrite(action, plan.settings)
       writes.push(write)
       // The first balance and the current fact suffice. Avoid scanning every
       // preceding entry again for each day of a long project.
       if (!anchor || !samePlan(anchor.settings, plan.settings)) anchor = write
-      if (coveredByPlan([anchor, write], action.fact.writing_day)) {
-        streak = localStreakView(streak, plan.settings, action.fact, previous)
+      const result = localWritingDay(streak, [anchor, write], write)
+      streak = result.local
+      // The game history survives ledger deletions and plan changes. Crossing
+      // the same target again must not pay a second daily reward.
+      if (result.goalSymbols !== '0.000000' && (!lastGoalDay || lastGoalDay < action.fact.writing_day)) {
+        lastGoalDay = action.fact.writing_day
       }
     }
-    return { history, writes, displayStreak: through(streak) }
+    return { history, writes, displayStreak: through(streak), lastGoalDay }
   }
 
   private verifyStreakCredit(event: AccountGameEvent, previous: OnlineGame, next: OnlineGame, source: ProjectGameEvent,
@@ -226,8 +279,9 @@ export class OnlineProgress {
       }
       // A zero local award can mean tracking is disabled. Skip re-reading
       // the owner chain on an ordinary write unless a global claim follows.
-      if (!action.streak_days) return
+      if (!action.streak_days && (!action.goal_symbols || action.goal_symbols === '0.000000')) return
     }
+    if (event.version === 24 && plan.ownedByParent) reject()
     const priorSeries = () => {
       const parent = this.actions.get(source.header.parents[0]!)
       if (!parent) reject()
@@ -238,18 +292,17 @@ export class OnlineProgress {
       return
     }
     if (source.action.kind !== 'writing') reject()
-    const prior = this.previous.get(source.action.progress_event_id)
     const credit = this.writingCredits.get(action.kind === 'reward' ? next : previous)
-    if (prior === undefined || !credit || credit.source !== source.header.event_id) reject()
+    if (!credit || credit.source !== source.header.event_id) reject()
     const fact = source.action.fact
     if (!credit.pricing) {
-      const { displayStreak, writes } = priorSeries()
-      credit.pricing = writingGrowth(writes, displayStreak, { settings: plan.settings, fact, previous: prior },
-        credit.before, header.updated_at, credit.offset)
+      const { displayStreak, writes, lastGoalDay } = priorSeries()
+      credit.pricing = writingGrowth(writes, displayStreak, this.planWrite(source.action, plan.settings),
+        credit.before, header.updated_at, credit.offset, lastGoalDay)
     }
     const { length, growth } = credit.pricing
     if (action.kind === 'reward') {
-      if (length !== action.streak_days) reject()
+      if (length !== action.streak_days || (event.version === 24 && action.goal_symbols !== credit.pricing.goalSymbols)) reject()
     } else if (!growth || action.writing_day !== fact.writing_day || action.project_action_ids[0] !== credit.source
       || canonical(growth.after) !== canonical(action.after) || canonical(growth.reward) !== canonical(action.reward)) reject()
   }
@@ -257,7 +310,7 @@ export class OnlineProgress {
   applyAccount(event: AccountGameEvent, previous: OnlineGame | undefined, next: OnlineGame, sequence: number, source?: ProjectGameEvent) {
     const prior = previous && this.calendars.get(previous)
     const {action} = event
-    if (event.version === 23) {
+    if (event.version === 23 || event.version === 24) {
       if (!previous || !source) reject()
       this.verifyStreakCredit(event, previous, next, source, prior, sequence)
     } else if (action.kind === 'global_streak' && event.version === 1 && previous
@@ -307,7 +360,7 @@ export class OnlineProgress {
       const { event } = selected.value
       const days = calendar?.get(key)
       const series = this.series(event, days)
-      const reset = series.writes.some(row => !row.settings.streak_enabled)
+      const reset = series.writes.some(row => !row.settings.streak_enabled && row.activityThreshold === undefined)
       project(event.header.project_id).games.push({
         ...selected.value, ...series,
         ...(reset ? { rewardSeries: this.series(event, days, true) } : {}),

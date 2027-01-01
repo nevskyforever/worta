@@ -48,7 +48,7 @@ export function syncBatchNotification(
   }
 
   const details = [
-    translate('Синхронизировано: {projects} проектов, {stages} источников.', {
+    translate('Синхронизировано проектов — {projects}, этапов — {stages}.', {
       projects: projectIds.size,
       stages,
     }),

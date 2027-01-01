@@ -6,6 +6,7 @@ import { computed, defineAsyncComponent, inject, nextTick, onBeforeUnmount, onMo
 import DocumentEditorFrame from '@/components/documents/DocumentEditorFrame.vue'
 import { useLocaleStore } from '@/stores/locale'
 import { documentGoal } from '@/components/documents/documentGoal'
+import { changedTextSymbols, manuscriptText } from '@/core/progress/documentActivity'
 import { countTextSymbols } from '@/utils/countTextSymbols'
 import { convertProjectUnit } from '@/utils/projectPlanning'
 import { UNIT_FACTORS } from '@/core/projects/units'
@@ -22,13 +23,15 @@ const props = defineProps<{
   entity: Project
   persist: (edit: MaterialEdit) => Promise<boolean | undefined>
   recorded?: boolean
+  recordedText?: string
   exists: boolean
   recordable: boolean
+  trackActivity?: boolean
   busy: boolean
   failed: boolean
   retryable?: boolean
 }>()
-const emit = defineEmits<{ dirty: [value: boolean]; back: []; record: [total: number] }>()
+const emit = defineEmits<{ dirty: [value: boolean]; back: []; record: [total: number, editedSymbols?: number] }>()
 const locale = useLocaleStore()
 const t = locale.translate
 const views = inject(documentViewsKey, null)
@@ -53,6 +56,20 @@ const progress = computed(() => {
 })
 const today = computed(() => props.entity.today_goal ?? 0)
 const hasDocument = computed(() => props.exists || symbols.value > 0)
+// Only explicit progress acknowledgements advance this comparison point.
+// If typing continues while recording, keep the newer text for the next entry.
+const baseline = shallowRef(props.recordedText ?? manuscriptText(props.initial.content))
+const plainText = computed(() => manuscriptText(content.value))
+let submitted: string | undefined
+watch(() => props.recorded, recorded => {
+  if (recorded && submitted !== undefined) {
+    baseline.value = submitted
+    submitted = undefined
+  }
+})
+const canRecord = computed(() => props.recordable && hasDocument.value && (
+  Math.abs(units.value - props.entity.total) >= 0.009 || props.trackActivity && plainText.value !== baseline.value
+))
 const todayProgress = computed(() => documentGoal(props.entity, hasDocument.value ? units.value : null))
 const changed = ref(false)
 const saved = ref(false)
@@ -136,7 +153,12 @@ async function back() {
   if (await flush()) emit('back')
 }
 async function record() {
-  if (await flush()) emit('record', units.value)
+  if (!canRecord.value || !await flush() || !canRecord.value) return
+  submitted = plainText.value
+  const edited = props.trackActivity ? changedTextSymbols(baseline.value, submitted) : 0
+  const delta = Math.abs(units.value - props.entity.total) * UNIT_FACTORS[props.entity.unit]
+  if (edited > delta + 1e-9) emit('record', units.value, edited)
+  else emit('record', units.value)
 }
 function handleEscape(event: KeyboardEvent) {
   if (event.key !== 'Escape' || event.defaultPrevented || props.busy || !editor.value?.getScrollContainer()?.getClientRects().length) return
@@ -171,7 +193,7 @@ onBeforeUnmount(() => {
 
 <template>
   <DocumentEditorFrame @remember-view="rememberView" :stage-id="initial.stageId" :title="title" :project-entity="entity"
-    :processing="busy" :can-record-text="recordable && hasDocument && Math.abs(units - entity.total) >= 0.009"
+    :processing="busy" :can-record-text="!!canRecord"
     :status="busy ? t('Сохраняем…') : failed ? t('Не удалось сохранить изменения.') : recorded ? t('Запись прогресса добавлена.') : saved ? t('Сохранено') : ''"
     :entity-progress-label="progress" :today-goal-completed="todayProgress.completed"
     :today-goal-label="locale.formatNumber(today, digits) + ' ' + locale.formatUnit(entity.unit, today)"

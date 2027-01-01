@@ -1,4 +1,5 @@
 import { cachedTransport, clearReadCache } from './verifiedReadCache'
+import { DocumentActivityReplay } from './documentActivityReplay'
 import { readCatalog, type WebCatalog } from './webCatalog'
 import type { CatalogEvent } from '@/cloud/accountCatalogCodec'
 import type { GameNotification } from '@/types/game'
@@ -174,6 +175,7 @@ export interface BrowserCloudProjectRead {
   readonly blockedGroups?: readonly SyncGroup[]
   readonly resourceDates?: ReturnType<typeof resourceDates>
   readonly createdAt?: string
+  readonly completedAt?: string
   readonly updatedAt?: string
   readonly catalogEpoch?: number
   readonly catalog?: WebCatalog
@@ -185,6 +187,7 @@ export interface BrowserCloudProjectRead {
   readonly progress?: BrowserProjectProgress[]
   readonly kind: 'metadata_only' | 'structure' | 'materials'
   readonly materials?: WebMaterials
+  readonly recordedDocumentText?: ReadonlyMap<string, string>
   readonly documentIndex?: { id: string; stage_id: string | null; updated_at: string | null }[]
   readonly linearAccount?: true
   readonly nativeBootstrap?: true
@@ -200,6 +203,19 @@ export interface BrowserCloudProjectRead {
   readonly writerAuthorized: false
 }
 function fail(code: string): never { throw new BrowserCloudReadError(code) }
+
+// Metadata v1/v2 has no completion field. Only a verified change of status
+// dates the action. An already completed import or a merge cannot date it.
+function projectCompletionTime(history: readonly ProjectMetadataEvent[]): string | undefined {
+  for (let i = history.length - 1; i > 0; i--) {
+    const { header, metadata } = history[i]!
+    const previous = history[i - 1]!
+    if (metadata?.status !== 'завершен' || header.operation !== 'update'
+      || header.parent_event_ids[0] !== previous.header.event_id) return undefined
+    const from = previous.metadata?.status
+    if (from === 'активен' || from === 'active' || from === 'в архиве') return header.updated_at
+  }
+}
 
 /** Read-only account view. This projection never authorizes replay or advances ACK. */
 export type EmptyCatalogRead = { blockedGroups?: readonly SyncGroup[]; game?: OnlineGame; projectId: null; catalog: WebCatalog; cursor: number; catalogEpoch: number; linearAccount: true }
@@ -329,6 +345,7 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
     const histories = new Map<string, ProjectMetadataEvent[]>()
     const ids = new Map<string, number>()
     const budget = new HistoryBudget()
+    const edits = !batch && !notificationOnly && projectId ? new DocumentActivityReplay(deviceId) : undefined
     let requiresMaterialReplay = false
     // Reserve room for a full next upload before routing native saves to
     // the legacy inventory. Its rows include base64 and escaped descriptors.
@@ -418,6 +435,12 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
                   entityId: e.entity_id, entityType: e.entity_type, eventId: e.event_id}, item.object) as ProjectGameEvent | ProgressEvent
                 budget.keep([event, e])
                 activityEvents.push(activity.prepare(event, e, metadata, structures.get(e.project_id)))
+                if (edits && e.project_id === projectId && 'entries' in event) {
+                  const stage = event.header.stage_id
+                  const settings = stage === null ? metadata.metadata :
+                    structures.get(e.project_id)?.stages.find(row => row.header.entity_id === stage)?.stage
+                  if (settings?.work_method === 'app') edits.record(event, materials.get(e.project_id))
+                }
                 if ('entries' in event && (event.header.operation === 'append'
                   || event.header.operation === 'genesis' && event.entries.length === 1 && Number(event.base_total) === 0)) {
                   notifications.push({ id: e.event_id, created_at: e.updated_at, status: 'new', tag: 'progress',
@@ -447,6 +470,7 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
                 const live = e.entity_type === 'document' ? view.documents.find(doc => doc.id === e.entity_id)
                   : e.entity_type === 'map' ? view.maps.find(map => map.event_id === e.event_id)
                     : tips?.get(e.event_id)
+                if (e.project_id === projectId && e.entity_type === 'document') edits?.edit(e, live ? parents : undefined)
                 // A legacy ledger retains the full encrypted projection in
                 // addition to the wire. Tiny deltas can restore large books.
                 if (legacyBytes <= REPLAY_LIMITS.inventoryBytes && live && e.entity_type !== 'note') {
@@ -558,7 +582,7 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
           fail('unsupported_history_family')
       } else if (a.kind === 'global_streak') {
         source = activity.actions.get(a.project_action_ids[0]!)
-        if ((event.version !== 1 && event.version !== 23) || a.project_action_ids.length !== 1 || source?.action.kind !== 'writing'
+        if ((event.version !== 1 && event.version !== 23 && event.version !== 24) || a.project_action_ids.length !== 1 || source?.action.kind !== 'writing'
           || source.action.fact.writing_day !== a.writing_day
           || event.header.event_id !== await gameActionId(context.userId, 'global_streak', [a.writing_day,a.project_action_ids]))
           fail('unsupported_history_family')
@@ -574,21 +598,27 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
         notifications.push({ id: event.header.event_id, created_at: event.header.updated_at, status: 'new', tag: 'game',
           text: '', loss: { damage, revived: damage === Number(priorState.health) && Number(game.state.health) > 0 } })
       }
-      if (a.kind === 'global_streak' && (event.version === 1 || event.version === 23)) {
+      if (source?.action.kind === 'writing' && source.action.rewards_enabled === false) continue
+      if (a.kind === 'global_streak' && (event.version === 1 || event.version === 23 || event.version === 24)) {
+        if (event.version === 24 && a.before.history.at(-1)?.day === a.writing_day) continue
         const kind = a.after.history.length === 1 ? 'global_streak_started' : 'global_streak_continued'
         notifications.push({ id: event.header.event_id, created_at: event.header.updated_at, status: 'new', tag: 'game',
           text: '', reward: { kind, coins: Number(a.reward.coins), experience: Number(a.reward.experience) } })
       }
-      if (a.kind === 'reward' && event.version === 23 && priorState && source) {
-        const { ordinary, streak } = creditRewards(priorState, source, a.streak_days!, a.utc_offset_minutes!)
+      if (a.kind === 'reward' && (event.version === 23 || event.version === 24) && priorState && source) {
+        const { ordinary, streak, goal } = creditRewards(priorState, source, a.streak_days!, a.utc_offset_minutes!, a.goal_symbols)
         const message = { id: event.header.event_id, created_at: event.header.updated_at, status: 'new' as const, tag: 'game', text: '' }
-        notifications.push({ ...message, reward: { kind: source.action.kind, coins: Number(ordinary.coins), experience: Number(ordinary.experience) } })
+        if (source.action.kind !== 'writing' || Number(source.action.fact.delta) > 0) {
+          notifications.push({ ...message, reward: { kind: source.action.kind, coins: Number(ordinary.coins), experience: Number(ordinary.experience) } })
+        }
         if (streak) {
           const kind = source.action.kind === 'completion' ? 'local_streak_completed'
             : a.streak_days === 1 ? 'local_streak_started' : 'local_streak_continued'
           notifications.push({ ...message, id: message.id + ':streak',
             reward: { kind, coins: Number(streak.coins), experience: Number(streak.experience) } })
         }
+        if (goal) notifications.push({ ...message, id: message.id + ':goal',
+          reward: { kind: 'daily_goal', coins: Number(goal.coins), experience: Number(goal.experience) } })
       } else if (a.kind === 'reward' && source?.action.kind === 'writing') {
         notifications.push({ id: event.header.event_id, created_at: event.header.updated_at, status: 'new', tag: 'game',
           text: '', reward: { kind: 'writing', coins: Number(a.reward.coins), experience: Number(a.reward.experience) } })
@@ -662,13 +692,13 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
       row.state === 'active' && row.initial_event_count === 0 && row.initial_max_server_sequence === 0
       && !histories.has(row.project_id)))
     const catalog = linearAccount ? readCatalog(catalogEvents, histories) : undefined
-    const feed = notifications.filter(item => item.tag !== 'game' || selected?.lineage.has(item.id.replace(/:streak$/, '')))
+    const feed = notifications.filter(item => item.tag !== 'game' || selected?.lineage.has(item.id.replace(/:(streak|goal)$/, '')))
       .reverse().sort((a,b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))
     const projectGames = activity.projectViews(selected?.value)
     // The single-origin Desktop importer cannot represent calendar or streak
     // credits. Show the verified online replay without opening a Web
     // write path or treating a native project as an empty Web bootstrap.
-    const nativeCalendar = linearAccount && !notificationOnly && accountEvents.some(({event}) => event.version === 22 || event.version === 23)
+    const nativeCalendar = linearAccount && !notificationOnly && accountEvents.some(({event}) => event.version === 22 || event.version === 23 || event.version === 24)
     const autoFreezeProjects = game && !batch && !notificationOnly && canPreview
       ? [...projectGames].map(([projectId, { games, progress }]) => {
           const metadata = snapshots.get(projectId)?.metadata
@@ -692,7 +722,9 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
       const readOnlyNative = native && (nativeCalendar || partial && nativeAccount && orderedUpdates)
       if (partial && !preview && !readOnlyNative) fail('sync_format_unsupported')
       if ((contents || structure) && !linearAccount && !preview) fail('unsupported_history_family')
+      const completedAt = projectCompletionTime(histories.get(projectId)!)
       return { ...availability, kind: contents ? 'materials' : structure ? 'structure' : 'metadata_only',
+        ...(completedAt ? { completedAt } : {}),
         ...(structure ? {structure} : {}), projectId, metadata: structuredClone(snapshot.metadata), cursor, updatedAt: updates.get(projectId) ?? '',
         ...(input.delivery === 'recovery' && !blocked.includes('activity') ? { notifications: feed } : {}),
         ...(linearAccount ? {linearAccount: true as const, catalogEpoch: mode.cutover_epoch, catalog: catalog!} : {}),
@@ -711,6 +743,8 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
         } : {}),
         ...(preview ? {
           autoFreezeProjects,
+          ...(!native && !blocked.includes('activity') && !blocked.includes('document')
+            ? edits?.restore(activityView.progressHeads, id => budget.get(id)?.document) : {}),
           ...(!contents && !structure && !partial ? {empty: true as const} : {}),
           planHead: { header: structuredClone(histories.get(projectId)!.at(-1)!.header), epoch: mode.cutover_epoch },
         } : {}),

@@ -80,6 +80,26 @@ it('freezes two stages of an unopened project in one debit and never repeats the
   expect(await nextAutoFreeze(after.current, device, today)).toBeUndefined()
 })
 
+it('can freeze an activity streak without a plan, including an unlimited project', async () => {
+  const { current, project, reload } = await setup(1, [null])
+  Object.assign(project.metadata, { personal_goal: 0, goal: null, infinite: true })
+  const preferences = { streak_mode: 'activity' as const }
+  const event = (await nextAutoFreeze(current, device, today, true, preferences))!
+  expect(event.action).toMatchObject({ kind: 'auto_freeze', targets: [{ stage_id: null }] })
+  const after = reload(event)
+  expect(after.project.games[0]!.displayStreak?.freezes).toBe(1)
+  expect(after.current.game.state.global_streak.history.at(-1)).toEqual({ day: '2026-10-02', frozen: true })
+  expect(needsAutoFreeze(after.current, today, true, preferences)).toBe(false)
+})
+
+it('reserves only the missed days before an activity-only owner stopped tracking', async () => {
+  const { current, project } = await setup(1, [null])
+  Object.assign(project.metadata, { personal_goal: 0, goal: null, infinite: true })
+  const preferences = { streak_mode: 'goal' as const, streak_change_day: '2026-10-02', streak_previous_threshold: 1 }
+  const event = await nextAutoFreeze(current, device, '2026-10-04', true, preferences)
+  expect(event?.action).toMatchObject({kind: 'auto_freeze', writing_day: '2026-10-02', before_count: 1, after_count: 0})
+})
+
 it('respects parent precedence, opt-out and the entire gap before spending', async () => {
   const { current, project } = await setup(1, [null, 's'])
   expect(await nextAutoFreeze(current, device, '2026-10-04')).toBeUndefined()
@@ -87,6 +107,8 @@ it('respects parent precedence, opt-out and the entire gap before spending', asy
   project.metadata.auto_freeze = false
   expect(needsAutoFreeze(current, today)).toBe(false)
   project.metadata.streak_enabled = false
+  expect((await nextAutoFreeze(current, device, today))?.action).toMatchObject({ targets: [{ stage_id: 's' }] })
+  Object.assign(project.metadata, { streak_enabled: true, infinite: true })
   expect((await nextAutoFreeze(current, device, today))?.action).toMatchObject({ targets: [{ stage_id: 's' }] })
   project.games[1]!.resolutionPending = true
   expect(needsAutoFreeze(current, today)).toBe(false)

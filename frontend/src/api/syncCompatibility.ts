@@ -68,6 +68,7 @@ export function checkSelection(value: SyncSelection, since: number, limit: numbe
 }
 
 export function profileHeaders(headers: Headers, selective = false): Headers {
+  headers.set('X-Worta-Game-Reader', '24')
   headers.set('X-Worta-Sync-Profile', String(SYNC_PROFILE))
   if (selective) headers.set('X-Worta-Selective', '1')
   return headers

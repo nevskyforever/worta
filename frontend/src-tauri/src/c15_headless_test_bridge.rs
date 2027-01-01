@@ -1176,6 +1176,7 @@ fn progress_bridge(request: &Value) -> Value {
                     p.into(),
                     request["stage_id"].as_str().map(str::to_string),
                     request["total"].as_f64().ok_or("test_total")?,
+                    request["edited_symbols"].as_u64(),
                     Some(expected),
                 )?
             }

@@ -17,7 +17,7 @@ export function progressDisplay(symbols: bigint, unit: ProgressFact['unit'], rec
   return (fraction === 0.5 ? lower % 2 === 0 ? lower : lower + 1 : Math.round(scaled)) / 10
 }
 function sameProgressAction(a: ProgressFact, b: ProgressFact): boolean {
-  return a.unit === b.unit && a.writing_day === b.writing_day && a.writing_time === b.writing_time
+  return a.unit === b.unit && a.edited_symbols === b.edited_symbols && a.writing_day === b.writing_day && a.writing_time === b.writing_time
     && a.occurred_at === b.occurred_at
 }
 
@@ -51,7 +51,7 @@ export function transitionProgressBranches(event: ProgressEvent, parents: Readon
     for (const [i, fact] of event.entries.entries()) {
       const original = descendants[i]!
       if (fact.entry_id === original.entry_id || fact.occurred_at !== original.occurred_at || fact.writing_time !== original.writing_time
-        || fact.writing_day !== original.writing_day || fact.unit !== original.unit
+        || fact.edited_symbols !== original.edited_symbols || fact.writing_day !== original.writing_day || fact.unit !== original.unit
         || ((op === 'tombstone' || i > 0) && fact.delta !== original.delta))
         throw new Error('progress_rebase_invalid')
     }

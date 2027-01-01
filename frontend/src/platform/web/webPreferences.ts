@@ -5,19 +5,27 @@ import { isSupportedLanguage } from '@/stores/locale'
 import { isThemePreference } from '@/stores/theme'
 import { isMotionPreference } from '@/stores/motion'
 import { PROJECT_SORTS, PROJECT_STATUSES } from '@/types/api'
+import { streakPreferenceKeys, validThreshold } from '@/core/progress/streakPreferences'
 import type { SettingsValues } from '@/types/content'
 
 export const preferenceKeys = ['start_day_time','language','frontend_theme','frontend_motion','notification_display_time',
-  'show_written_today_in_all_projects','game_mode','inf_project','global_streak','inventory_filter','frontend_stage_sort','frontend_project_sort','frontend_project_filter'] as const
+  'show_written_today_in_all_projects','game_mode','inf_project','global_streak',...streakPreferenceKeys,'inventory_filter','frontend_stage_sort','frontend_project_sort','frontend_project_filter'] as const
 export type PreferenceSnapshot = { revision: number; values: SettingsValues }
 const encoder = new TextEncoder()
 const context = (userId:string, revision:number) => ({ userId, scope:'account' as const,
   entityType:'web_preferences', entityId:'v1/' + revision })
 
-export function validate(values: SettingsValues) {
+export function validate(values: SettingsValues, partial = false) {
   if (!values || typeof values !== 'object' || Array.isArray(values)) throw new Error('invalid_preferences')
+  if (!partial && streakPreferenceKeys.some(key => key in values) &&
+      !streakPreferenceKeys.every(key => key in values)) throw new Error('invalid_preference')
   for (const [key,value] of Object.entries(values)) {
     if (key === 'start_day_time' && typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d:00$/.test(value)) continue
+    if (key === 'streak_mode' && (value === 'goal' || value === 'activity')) continue
+    if (key === 'streak_min_symbols' && validThreshold(value)) continue
+    if (key === 'streak_previous_threshold' && (value === 0 || validThreshold(value))) continue
+    if (key === 'streak_change_day' && typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
+        && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value) continue
     if (key === 'inventory_filter' && typeof value === 'string' &&
         ['Зелья', 'Предметы', 'Парфюм', 'Награды'].includes(value)) continue
     if (key === 'language' && isSupportedLanguage(value)) continue

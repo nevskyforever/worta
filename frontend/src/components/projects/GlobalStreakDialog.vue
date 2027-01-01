@@ -61,7 +61,7 @@ const history = computed(() => {
   const offset = Math.max(0, end.value - period)
   return entries.slice(offset, end.value).map(({ day, frozen }, index) => {
     const length = offset + index + 1
-    const action = frozen ? t('Заморозка') : t('Цель выполнена')
+    const action = frozen ? t('Заморозка') : t('День засчитан')
     return { day, frozen, length, label: [locale.formatDate(day), days.value.format(length), action].join(' · ') }
   })
 })
@@ -171,7 +171,7 @@ function signed(value: number) {
       <p v-if="forecast.pending" class="hint">{{ t('Предварительный расчёт. Начисление зависит от синхронизации стрика.') }}</p>
     </section>
     <p v-if="!loading && !failed && (forecast || streak.status === 'No' || streak.status === 'Active')" class="hint">
-      {{ t('Выполните дневную цель хотя бы в одном проекте или этапе с включённым стриком.') }}
+      {{ t('Начните или продлите стрик хотя бы в одном проекте или этапе.') }}
     </p>
   </GameDetailDialog>
 </template>

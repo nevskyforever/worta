@@ -387,8 +387,8 @@ def test_merge_both_sync_histories(migrated_database, previous):
     command.upgrade(config, 'head')
     command.upgrade(config, 'head')
     with migrated_database.connect() as db:
-        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'sync_profiles'
+        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'activity_streaks'
         assert db.scalar(text('SELECT server_sequence FROM sync_events WHERE event_id=:event'), {'event': EVENT_ID}) == 1
         assert db.scalar(text("SELECT to_regclass('public.ix_sync_events_project_type')")) is not None
         columns = {col['name'] for col in inspect(db).get_columns('sync_devices')}
-        assert {'account_game_savings_events', 'account_game_merge_events', 'account_game_reconcile_events', 'account_game_auto_freeze_events', 'account_game_streak_reward_events'} <= columns
+        assert {'account_game_savings_events', 'account_game_merge_events', 'account_game_reconcile_events', 'account_game_auto_freeze_events', 'account_game_streak_reward_events', 'account_game_activity_events'} <= columns

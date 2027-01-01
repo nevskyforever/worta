@@ -6,6 +6,7 @@ const field = { field: 'body.account.merge_events', type: 'extra_forbidden', mes
 const reconcileField = { ...field, field: 'body.account.reconcile_events' }
 const freezeField = { ...field, field: 'body.account.auto_freeze_events' }
 const streakField = { ...field, field: 'body.account.streak_reward_events' }
+const activityField = { ...field, field: 'body.account.activity_events' }
 const invalid = (fields: unknown, status = 422, code = 'invalid_request') =>
   new Response(JSON.stringify({ detail: { code, fields } }), { status })
 const success = () => new Response(null, { status: 204 })
@@ -23,17 +24,18 @@ describe('account game reader compatibility', () => {
     expect(options?.method).toBe('PUT')
     expect(JSON.parse(String(options?.body))).toMatchObject({
       device_id: device, project: { codec_id: 12 },
-      account: { codec_id: 13, savings_events: true, merge_events: true, reconcile_events: true, auto_freeze_events: true, streak_reward_events: true },
+      account: { codec_id: 13, savings_events: true, merge_events: true, reconcile_events: true, auto_freeze_events: true, streak_reward_events: true, activity_events: true },
     })
   })
 
   it.each([
-    [streakField],
-    [freezeField, streakField],
-    [reconcileField, freezeField, streakField],
-    [streakField, freezeField, reconcileField],
-    [field, reconcileField, freezeField, streakField],
-    [streakField, freezeField, reconcileField, field],
+    [activityField],
+    [streakField, activityField],
+    [freezeField, streakField, activityField],
+    [reconcileField, freezeField, streakField, activityField],
+    [streakField, freezeField, reconcileField, activityField],
+    [field, reconcileField, freezeField, streakField, activityField],
+    [streakField, freezeField, reconcileField, field, activityField],
   ])('omits only the unsupported reader fields and probes again next cycle %#', async (...fields) => {
     const fetch = mockFetch().mockResolvedValueOnce(invalid(fields))
       .mockResolvedValueOnce(success()).mockResolvedValueOnce(success())
@@ -43,7 +45,7 @@ describe('account game reader compatibility', () => {
     expect(retry![0]).toBe(first![0])
     expect(retry![1]?.method).toBe('PUT')
     const current = JSON.parse(String(first![1]?.body))
-    expect(current.account).toMatchObject({ merge_events: true, reconcile_events: true, auto_freeze_events: true, streak_reward_events: true })
+    expect(current.account).toMatchObject({ merge_events: true, reconcile_events: true, auto_freeze_events: true, streak_reward_events: true, activity_events: true })
     for (const { field } of fields) delete current.account[field.slice('body.account.'.length)]
     expect(JSON.parse(String(retry![1]?.body))).toEqual(current)
     await sync.gameReaderCapabilities('token', device)
@@ -67,12 +69,12 @@ describe('account game reader compatibility', () => {
   })
 
   it('propagates a failed legacy declaration without further retries', async () => {
-    const fetch = mockFetch().mockResolvedValueOnce(invalid([streakField])).mockResolvedValueOnce(invalid([reconcileField]))
+    const fetch = mockFetch().mockResolvedValueOnce(invalid([activityField])).mockResolvedValueOnce(invalid([reconcileField]))
     await expect(sync.gameReaderCapabilities('token', device)).rejects.toMatchObject({ code: 'invalid_request' })
     expect(fetch).toHaveBeenCalledTimes(2)
   })
 
-  it.each([20, 21, 22, 23] as const)('never retries the version-%i gate or account push as another version', async version => {
+  it.each([20, 21, 22, 23, 24] as const)('never retries the version-%i gate or account push as another version', async version => {
     const fetch = mockFetch().mockResolvedValueOnce(invalid([freezeField])).mockResolvedValueOnce(invalid([freezeField]))
     await expect(sync.gameReaderGate('token', version)).rejects.toMatchObject({ status: 422 })
     const eventId = '123e4567-e89b-42d3-a456-426614174010'

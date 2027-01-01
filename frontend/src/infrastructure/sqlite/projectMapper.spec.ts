@@ -14,15 +14,15 @@ describe('SQLite project mapper', () => {
         payload_json: JSON.stringify({ total: 40, progress: 40, stages_enabled: true }) }],
       stages: [{ id: 's', project_id: 'p', name: 'Stage', goal: 50, infinite: 0,
         unit: 'symbols', status: 'активен', created_at: null, updated_at: null,
-        payload_json: JSON.stringify({ total: 10, progress: 10 }) }],
+        payload_json: JSON.stringify({ total: 10, progress: 10, activity_today: 28 }) }],
       progress_entries: [{ id: 'e', project_id: 'p', stage_id: 's', created_at: '2026-01-02T10:00:00',
         added_symbols: 10, added_progress: 10,
-        payload_json: JSON.stringify({ added: 10, added_symbols: 10, new_total: 10, new_total_symbols: 10 }) }],
+        payload_json: JSON.stringify({ added: 10, added_symbols: 10, edited_symbols:28, new_total: 10, new_total_symbols: 10 }) }],
       project_order: ['p'],
     }))
     expect(projects[0]).toMatchObject({ id: 'p', total: 40, stages_enabled: true })
-    expect(projects[0]?.stages[0]).toMatchObject({ id: 's', parent_project_id: 'p', total: 10 })
-    expect(projects[0]?.stages[0]?.progress_entries[0]).toMatchObject({ id: 'e', added_symbols: 10 })
+    expect(projects[0]?.stages[0]).toMatchObject({ id: 's', parent_project_id: 'p', total: 10, activity_today:28 })
+    expect(projects[0]?.stages[0]?.progress_entries[0]).toMatchObject({ id: 'e', added_symbols: 10, edited_symbols:28 })
   })
 
   it('keeps infinite goals and tolerates malformed optional payload JSON', () => {

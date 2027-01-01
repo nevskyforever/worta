@@ -18,6 +18,8 @@ pub(crate) struct CumulativePlan {
     baseline: f64,
     rate: f64,
     totals: BTreeMap<i64, f64>,
+    // Independent of the plan revision: changing a target cannot reopen a paid day.
+    last_goal: Option<i64>,
 }
 
 impl CumulativePlan {
@@ -64,6 +66,50 @@ impl CumulativePlan {
             target
         }
     }
+    fn writing_day(
+        &mut self,
+        plan: &WritingPlan,
+        event: &Value,
+        totals: &DayTotals,
+        enabled: bool,
+    ) -> Result<(bool, f64)> {
+        let a = &event["action"];
+        let fact = &a["fact"];
+        let day = date_days(text(fact, "writing_day")?).ok_or("invalid_game_payload")?;
+        let settings = &plan.settings;
+        self.observe(settings, day, totals.total, totals.added)?;
+        let active = enabled
+            && settings["streak_enabled"] != false
+            && matches!(settings["status"].as_str(), Some("active" | "активен"));
+        let activity = active
+            && a["activity_threshold"]
+                .as_u64()
+                .is_some_and(|minimum| totals.activity >= i128::from(minimum) * 1_000_000);
+        let covered = active
+            && self.covered(day)
+            && (event["version"] == 24
+                || plan.reached(day, totals.total as f64 / 1e6, totals.added as f64 / 1e6)?);
+        let delta = amount(&fact["delta"])?;
+        let mut goal = 0.;
+        if covered
+            && settings["deadline"].is_string()
+            && delta > 0
+            && self.last_goal.is_none_or(|last| last < day)
+        {
+            let factor = crate::unit_factor(text(settings, "unit")?).ok_or("game_invalid_rule")?;
+            let target = self.target(day);
+            let before = (totals.total - delta) as f64 / 1e6 / factor;
+            if before + 1e-9 < target {
+                let baseline = (totals.total - totals.added) as f64 / 1e6 / factor;
+                goal = self.rate.min((target - baseline).max(0.)) * factor;
+                if decimal(goal)? != "0.000000" {
+                    self.last_goal = Some(day);
+                }
+            }
+        }
+        Ok((activity || covered, goal))
+    }
+
     pub(crate) fn anchor(&self, entity: &mut Value) {
         if self.matches(entity) && self.rate > 0.0 {
             entity["planning_date"] = json!(crate::streaks::date_from_days(self.start));
@@ -73,7 +119,10 @@ impl CumulativePlan {
     }
     fn covered(&self, day: i64) -> bool {
         let target = self.target(day);
-        self.start <= day
+        (self.settings["deadline"].is_string()
+            || self.settings["personal_goal"].as_f64().unwrap_or(0.) > 0.)
+            && self.settings["infinite"] != true
+            && self.start <= day
             && self.settings["deadline"]
                 .as_str()
                 .and_then(date_days)
@@ -90,6 +139,12 @@ impl CumulativePlan {
             && self.covered(day)
             && entity["total"].as_f64().unwrap_or_default() + 1e-9 >= self.target(day)
     }
+}
+
+pub(super) struct WritingDay {
+    pub previous: Value,
+    pub length: usize,
+    pub goal: Value,
 }
 
 #[derive(Default)]
@@ -267,6 +322,65 @@ pub(crate) fn display_global_streak(db: &Connection, fields: &Value) -> Result<O
 }
 
 impl FreezeHistory {
+    /// Rebuild the owner's streak and both daily claims at the two original
+    /// predecessor tips. Never use a later mutable project or account state.
+    pub(super) fn activity(
+        db: &Connection,
+        account: &str,
+        source: &Value,
+        previous: &str,
+        local: bool,
+    ) -> Result<Option<WritingDay>> {
+        let h = &source["header"];
+        let Some(plan) = source_plan(db, account, h)? else {
+            return Ok(None);
+        };
+        let project = text(h, "project_id")?;
+        let stage = h["stage_id"].as_str();
+        if source["version"] == 24 && stage.is_some() && plan.aggregate_only {
+            let root = json!({"project_id":project,"metadata_event_id":h["metadata_event_id"]});
+            if aggregate_owner(&owner_settings(db, account, &root)?) {
+                return Ok(None);
+            }
+        }
+        let freezes = Self::at(db, account, previous, local)?;
+        let (mut series, mut cumulative) = freezes.series(
+            db,
+            account,
+            project,
+            stage,
+            streak_rewards::parent(source)?,
+            local,
+        )?;
+        let fact = &source["action"]["fact"];
+        let day = text(fact, "writing_day")?;
+        let totals = day_totals(db, account, project, stage, std::slice::from_ref(source))?;
+        let (_, volume) = totals
+            .get(text(fact, "entry_id")?)
+            .ok_or("game_dependency_progress_missing")?;
+        let (eligible, goal) =
+            cumulative.writing_day(&plan, source, volume, series["enabled"] == true)?;
+        if !eligible {
+            return Ok(None);
+        }
+        let previous = series.clone();
+        let rewards = source["action"]["rewards_enabled"] == true;
+        let length = if rewards && last_day(&series).is_none_or(|d| d < day) {
+            extend(&mut series, day, false)?;
+            series["history"]
+                .as_array()
+                .ok_or("invalid_game_payload")?
+                .len()
+        } else {
+            0
+        };
+        Ok(Some(WritingDay {
+            previous,
+            length,
+            goal: decimal(if rewards { goal } else { 0. })?,
+        }))
+    }
+
     /// A v23 credit can only claim a streak reconstructed from the two
     /// exact predecessor tips. Neither newer freezes nor a changed goal count.
     /// None means the goal was not met. Some(0) means this writing day
@@ -317,7 +431,8 @@ impl FreezeHistory {
             let added = day_totals(db, account, project, stage, std::slice::from_ref(source))?
                 .get(text(fact, "entry_id")?)
                 .ok_or("game_dependency_progress_missing")?
-                .1;
+                .1
+                .added;
             cumulative.observe(&plan.settings, date, total, added)?;
             if !cumulative.covered(date)
                 || !plan.reached(date, total as f64 / 1e6, added as f64 / 1e6)?
@@ -451,32 +566,32 @@ impl FreezeHistory {
             while let Some((missed, frozen)) = freezes.next_if(|(missed, _)| *missed < day) {
                 extend(&mut base, missed, frozen)?;
             }
-            let revision = (&h["metadata_event_id"], &h["stage_event_ids"]);
+            let revision = (
+                &h["metadata_event_id"],
+                &h["stage_event_ids"],
+                &event["version"],
+            );
             if previous.as_ref().is_none_or(|(key, _)| *key != revision) {
-                previous = Some((revision, writing_plan(db, account, h)?));
+                let plan = if event["version"] == 24 {
+                    source_plan(db, account, h)?
+                } else {
+                    writing_plan(db, account, h)?
+                };
+                previous = Some((revision, plan));
             }
             let Some((_, Some(plan))) = &previous else {
-                cumulative = CumulativePlan::default();
+                cumulative = CumulativePlan {
+                    last_goal: cumulative.last_goal,
+                    ..Default::default()
+                };
                 continue;
             };
-            let total = amount(&fact["new_total"])?;
-            let delta = added
+            let (_, volume) = added
                 .get(text(fact, "entry_id")?)
-                .ok_or("game_dependency_progress_missing")?
-                .1;
-            let days = date_days(day).ok_or("invalid_game_payload")?;
-            cumulative.observe(&plan.settings, days, total, delta)?;
-            if base["enabled"] != true || last_day(&base).is_some_and(|last| last >= day) {
-                continue;
-            }
-            // A stage without a plan cannot prove the aggregate parent goal.
-            if plan.settings["personal_goal"].as_f64().unwrap_or(0.0) <= 0.0
-                && !plan.settings["deadline"].is_string()
-            {
-                continue;
-            }
-            if cumulative.covered(days)
-                && plan.reached(days, total as f64 / 1e6, delta as f64 / 1e6)?
+                .ok_or("game_dependency_progress_missing")?;
+            if cumulative
+                .writing_day(plan, event, volume, base["enabled"] == true)?
+                .0
             {
                 extend(&mut base, day, false)?;
             }
@@ -522,6 +637,60 @@ pub(crate) fn validate_calendar_day(
     Ok(())
 }
 
+#[derive(Default, Clone, Copy)]
+struct DayTotals {
+    total: i128,
+    added: i128,
+    activity: i128,
+}
+impl DayTotals {
+    fn add(&mut self, entry: &progress_codec::Fact) -> Result<()> {
+        let delta = progress_codec::delta_symbols(entry)?;
+        self.added += delta;
+        self.activity += entry
+            .edited_symbols
+            .map_or(delta.abs(), |n| i128::from(n) * 1_000_000);
+        Ok(())
+    }
+}
+
+fn stage_totals(
+    db: &Connection,
+    account: &str,
+    project: &str,
+    refs: &[Value],
+    fact: &progress_codec::Fact,
+) -> Result<DayTotals> {
+    let mut totals = DayTotals::default();
+    let mut found = false;
+    for item in refs {
+        let scope = progress_codec::scope_id(Some(text(item, "stage_id")?));
+        let chain = progress_sync::chain(
+            db,
+            account,
+            project,
+            &scope,
+            text(item, "progress_event_id")?,
+        )?;
+        if !chain.migration_complete() {
+            return Err("game_dependency_progress_missing".into());
+        }
+        found |= chain.entries.last() == Some(fact);
+        totals.total += chain.total()?;
+        for entry in chain
+            .entries
+            .iter()
+            .filter(|entry| entry.writing_day == fact.writing_day)
+        {
+            totals.add(entry)?;
+        }
+    }
+    if !found {
+        return Err("game_dependency_progress_missing".into());
+    }
+    Ok(totals)
+}
+
 // One pass over Progress normally covers the whole Game history. A later
 // correction/tombstone replaces suffix IDs. For those facts use the original
 // introducing revision, never the edited total. Include negative changes too.
@@ -531,13 +700,18 @@ fn day_totals(
     project: &str,
     stage: Option<&str>,
     writes: &[Value],
-) -> Result<HashMap<String, (progress_codec::Fact, i128)>> {
+) -> Result<HashMap<String, (progress_codec::Fact, DayTotals)>> {
     let scope = progress_codec::scope_id(stage);
     let mut totals = HashMap::new();
     for e in writes {
         let action = &e["action"];
         let fact: progress_codec::Fact =
             serde_json::from_value(action["fact"].clone()).map_err(|_| "invalid_game_payload")?;
+        if let Some(refs) = action["stage_progress"].as_array() {
+            let volume = stage_totals(db, account, project, refs, &fact)?;
+            totals.insert(fact.entry_id.clone(), (fact, volume));
+            continue;
+        }
         if action["progress_entity_id"] != scope {
             return Err("game_scope_mismatch".into());
         }
@@ -552,10 +726,11 @@ fn day_totals(
             if !chain.migration_complete() || chain.entries.last() != Some(&fact) {
                 return Err("game_dependency_progress_missing".into());
             }
-            let mut days = HashMap::<String, i128>::new();
+            let mut days = HashMap::<String, DayTotals>::new();
             for entry in chain.entries {
                 let added = days.entry(entry.writing_day.clone()).or_default();
-                *added += progress_codec::delta_symbols(&entry)?;
+                added.total = progress_codec::symbols(&entry)?;
+                added.add(&entry)?;
                 totals
                     .entry(entry.entry_id.clone())
                     .or_insert((entry, *added));

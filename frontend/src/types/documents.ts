@@ -3,6 +3,7 @@ import type { ProgressResult } from './api'
 export type TiptapDocument = { type: 'doc'; content?: Array<Record<string, unknown>> }
 
 export interface ProjectDocument {
+  pending_edited_symbols?: number
   external_content?: TiptapDocument
   expected_heads?: unknown
   document_id?: string

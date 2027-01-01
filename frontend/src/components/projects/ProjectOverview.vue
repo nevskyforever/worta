@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { remainingToGoal } from '@/core/projects/calculations'
+import { remainingToGoal, todayIsoDate } from '@/core/projects/calculations'
 import PhoneProjectActions from './PhoneProjectActions.vue'
 import { IonIcon } from '@ionic/vue'
-import { calendarClearOutline, documentTextOutline, layersOutline } from 'ionicons/icons'
+import { calendarClearOutline, createOutline, documentTextOutline, layersOutline } from 'ionicons/icons'
 import type { Project } from '@/types/api'
 import { useLocaleStore } from '@/stores/locale'
 import StreakBadge from '@/components/projects/StreakBadge.vue'
@@ -17,6 +17,7 @@ const props = defineProps<{
   detailEntity: Project
   isSharedProject: boolean
   displayedStreakEntity?: Project | null
+  activityThreshold?: number
   displayedStreakScope?: 'project' | 'stage'
   cloud?: boolean
   phone?: boolean
@@ -25,6 +26,22 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ open: [resource: 'texts' | 'notes' | 'maps', stage?: string] }>()
 const remaining = computed(() => remainingToGoal(props.detailEntity))
+const remainingToday = computed(() => props.detailEntity.today_goal === null || props.unknownTotal
+  ? null : Math.max(0, props.detailEntity.today_goal - props.detailEntity.total))
+const completedDate = computed(() => {
+  const { status, completed_at: value } = props.detailEntity
+  if (status !== 'завершен' || typeof value !== 'string') return null
+  const stamp = value.trim().replace(' ', 'T')
+  const parts = /^\d{4}-\d{2}-\d{2}(?:T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/.exec(stamp)
+  if (!parts) return null
+  const date = stamp.slice(0, 10)
+  const calendarDay = new Date(date)
+  if (!Number.isFinite(calendarDay.getTime()) || !calendarDay.toISOString().startsWith(date)) return null
+  // Only timestamps with an explicit time zone represent an instant to convert.
+  if (!parts[1]) return date
+  const instant = new Date(stamp)
+  return Number.isFinite(instant.getTime()) ? todayIsoDate(instant) : null
+})
 const locale = useLocaleStore()
 const t = locale.translate
 const presentation = useProjectPresentation(() => props.detailEntity)
@@ -66,10 +83,34 @@ const presentation = useProjectPresentation(() => props.detailEntity)
       :text-disabled="!!textDisabled" @open="(resource, stage) => emit('open', resource, stage)"><slot /></PhoneProjectActions>
   </section>
 
-  <section class="detail-facts" :class="{ compact: phone, tablet: cloud && !phone }" :aria-label="t('Сведения о проекте')">
-    <div class="fact-card"><IonIcon :icon="calendarClearOutline" aria-hidden="true" /><span>{{ t('Срок') }}</span><strong>{{ locale.formatDate(detailEntity.deadline) }}</strong></div>
+  <section class="detail-facts" :aria-label="t('Сведения о проекте')">
+    <div class="fact-card fact-dates">
+      <IonIcon :icon="calendarClearOutline" aria-hidden="true" />
+      <template v-if="detailEntity.deadline || !completedDate">
+        <span>{{ t('Срок') }}</span><strong>{{ locale.formatDate(detailEntity.deadline) }}</strong>
+      </template>
+      <template v-if="completedDate">
+        <span>{{ t('Дата завершения') }}</span><strong>{{ locale.formatDate(completedDate) }}</strong>
+      </template>
+    </div>
     <div class="fact-card"><IonIcon :icon="documentTextOutline" aria-hidden="true" /><span>{{ t('Записей прогресса') }}</span><strong>{{ unknownTotal ? '—' : locale.formatNumber(detailEntity.progress_entries.length, 0) }}</strong></div>
-    <div v-if="detailEntity.today_goal !== null" class="fact-card"><IonIcon :icon="layersOutline" aria-hidden="true" /><span>{{ t('Цель на сегодня') }}</span><strong>{{ locale.formatNumber(detailEntity.today_goal, project.unit === 'symbols' ? 0 : 2) }} {{ locale.formatUnit(detailEntity.unit, detailEntity.today_goal) }}</strong></div>
+    <div v-if="detailEntity.today_goal !== null" class="fact-card">
+      <IonIcon :icon="layersOutline" aria-hidden="true" /><span>{{ t('Цель на сегодня') }}</span>
+      <strong>{{ locale.formatNumber(detailEntity.today_goal, project.unit === 'symbols' ? 0 : 2) }} {{ locale.formatUnit(detailEntity.unit, detailEntity.today_goal) }}</strong>
+      <small v-if="remainingToday !== null">
+        <template v-if="remainingToday > 0">{{ t('Осталось') }} {{ locale.formatNumber(remainingToday, detailEntity.unit === 'symbols' ? 0 : 2) }} {{ locale.formatUnit(detailEntity.unit, remainingToday) }}</template>
+        <template v-else>{{ t('Цель выполнена') }}</template>
+      </small>
+    </div>
+    <div v-if="displayedStreakEntity && activityThreshold !== undefined" class="fact-card activity-today">
+      <IonIcon :icon="createOutline" aria-hidden="true" />
+      <span>{{ t('Активность сегодня') }}</span>
+      <strong>
+        {{ displayedStreakEntity.activity_today === undefined ? '—' : locale.formatNumber(displayedStreakEntity.activity_today, 0) }}
+        / {{ locale.formatNumber(activityThreshold, 0) }} {{ locale.formatUnit('symbols', activityThreshold) }}
+      </strong>
+      <small v-if="displayedStreakEntity.id !== detailEntity.id">{{ displayedStreakEntity.name }}</small>
+    </div>
     <StreakBadge
       v-if="displayedStreakEntity"
       class="detail-streak detail-streak--entity"
@@ -92,18 +133,51 @@ const presentation = useProjectPresentation(() => props.detailEntity)
 .progress-hero > div > span { color: var(--nf-color-text-muted); font-size: 0.78rem; font-weight: 700; text-transform: uppercase; }
 .progress-hero strong { color: var(--nf-color-text); font-size: clamp(1.1rem, 2.5vw, 1.35rem); }
 .progress-hero :deep(.progress-bar) { grid-column: 1 / -1; width: 100%; }
-.detail-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--nf-space-3); margin-top: var(--nf-space-4); }
-.fact-card { display: grid; grid-template-columns: auto 1fr; gap: var(--nf-space-1) var(--nf-space-3); padding: var(--nf-space-4); border: 1px solid var(--nf-color-border); border-radius: var(--nf-radius-md); background: var(--nf-color-surface); }
-.fact-card ion-icon { grid-row: 1 / 3; align-self: center; color: var(--nf-color-accent); font-size: 1.35rem; }
+.detail-facts {
+  container: detail-facts / inline-size;
+  display: flex; flex-wrap: wrap; gap: var(--nf-space-2); margin-top: var(--nf-space-3);
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.detail-facts > * { flex: 1 1 9rem; min-width: 0; }
+.fact-card, .detail-streak {
+  align-content: center; padding: .5rem .65rem; line-height: 1.3; border-radius: var(--nf-radius-md);
+}
+.fact-card {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .15rem var(--nf-space-2);
+  border: 1px solid var(--nf-color-border); background: var(--nf-color-surface);
+}
+.fact-card ion-icon { grid-row: 1 / 3; align-self: center; color: var(--nf-color-accent); font-size: 1.15rem; }
+.fact-card :is(span, strong, small) { grid-column: -2 / -1; }
+.fact-card small { color: var(--nf-color-text-muted); font-size: .75rem; }
 .fact-card span { color: var(--nf-color-text-muted); font-size: 0.75rem; }
-.fact-card strong { overflow: hidden; color: var(--nf-color-text); font-size: 0.92rem; text-overflow: ellipsis; white-space: nowrap; }
-.detail-streak { width: 100%; border-radius: var(--nf-radius-md); }
+.fact-card strong { color: var(--nf-color-text); font-size: .92rem; }
+.detail-streak :deep(.streak-badge__art) { --game-art-size: 1.6rem; }
+
+@container detail-facts (min-width: 56rem) {
+  .fact-dates:has(> strong + span) {
+    flex-basis: 18rem; grid-template-columns: auto repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto auto; grid-auto-flow: column;
+  }
+  .fact-dates:has(> strong + span) :is(span, strong) { grid-column: auto; }
+}
+
+/* Keep the final row balanced when five or four facts no longer fit. */
+@container detail-facts (max-width: 47rem) {
+  .detail-facts:has(> :nth-child(5)) > * { flex-basis: max(8rem, 30%); }
+}
+@container detail-facts (max-width: 37.5rem) {
+  .detail-facts:has(> :nth-child(4):last-child) > * { flex-basis: max(8rem, 45%); }
+}
+@container detail-facts (max-width: 28rem) {
+  .detail-facts > * { flex-basis: max(8rem, 45%); }
+  .fact-card { grid-template-columns: minmax(0, 1fr); }
+  .fact-card ion-icon { display: none; }
+}
 
 @media (max-width: 42rem) {
   .detail-header:not(.tablet, .compact) { display: grid; }
   .progress-hero:not(.tablet, .compact) { grid-template-columns: minmax(0, 1fr); gap: var(--nf-space-3); }
   .detail-header :deep(.progress-ring) { justify-self: start; }
-  .detail-facts:not(.tablet, .compact) { grid-template-columns: 1fr; }
 }
 .detail-header.compact { padding-right: 3rem; }
 .compact .detail-status { margin-bottom: .4rem; }
@@ -114,8 +188,4 @@ const presentation = useProjectPresentation(() => props.detailEntity)
 .progress-hero .meter { display: flex; grid-column: 1 / -1; align-items: center; gap: .7rem; color: var(--nf-color-primary); }
 .meter :deep(.progress-bar) { flex: 1; }
 .progress-hero small { grid-column: 1 / -1; color: var(--nf-color-text-muted); }
-.detail-facts.compact { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem; }
-.compact .fact-card { display: flex; flex-direction: column; padding: .6rem; }
-.compact .fact-card ion-icon { display: none; }
-.compact .detail-streak { grid-column: 1 / -1; }
 </style>

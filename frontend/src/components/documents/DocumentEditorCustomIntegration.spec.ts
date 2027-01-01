@@ -6,6 +6,7 @@ import { workPositionsKey, type WorkPositions } from '@/cloud/workPositions'
 import { localPosition, rememberDesktopPosition } from '@/cloud/desktopWorkPositions'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { settingsApi } from '@/api/settings'
 import { documentsApi } from '@/api/documents'
 import { projectsApi } from '@/api/projects'
 import { pickDesktopWordFile, pickDesktopWordSavePath } from '@/platform/files'
@@ -28,6 +29,7 @@ vi.mock('vue-router', () => ({
   onBeforeRouteUpdate: vi.fn(),
   useRouter: () => ({ push: vi.fn() }),
 }))
+vi.mock('@/api/settings', () => ({ settingsApi: { get: vi.fn().mockResolvedValue({ values: {} }) } }))
 vi.mock('@/api/projects', () => ({ projectsApi: { get: vi.fn() } }))
 vi.mock('@/platform/files', () => ({ pickDesktopWordFile: vi.fn(), pickDesktopWordSavePath: vi.fn() }))
 vi.mock('@/platform/runtime', () => ({
@@ -127,6 +129,37 @@ describe('DocumentEditorView custom editor integration', () => {
     await vi.advanceTimersByTimeAsync(1000)
     expect(documentsApi.save).not.toHaveBeenCalled()
     wrapper.unmount()
+  })
+
+  it('keeps same-length text edits recordable through autosave until Desktop confirms the entry', async () => {
+    vi.mocked(settingsApi.get).mockResolvedValue({ values: { global_streak: true, streak_mode: 'activity' } } as Awaited<ReturnType<typeof settingsApi.get>>)
+    const project = projectFixture({ total: 14, work_method: 'app' })
+    const wrapper = mountEditor(project)
+    try {
+      await flushPromises()
+      const record = () => wrapper.findAll('button').find(button => button.text().includes('Добавить запись'))!
+      expect(record().attributes('disabled')).toBeDefined()
+      const editor = wrapper.getComponent(NFDocumentEditor).vm as unknown as CustomEditorExpose
+      const content = { type: 'doc' as const, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Исходный Текст' }] }] }
+      vi.mocked(documentsApi.save).mockResolvedValue({ ...documentFixture, content, pending_edited_symbols: 1 })
+      editor.setContent(content, true)
+      await vi.advanceTimersByTimeAsync(700)
+      expect(record().attributes('disabled')).toBeUndefined()
+      vi.mocked(documentsApi.recordProgress).mockResolvedValue({
+        changed: true, symbols: 14, document: { ...documentFixture, content, pending_edited_symbols: 0 },
+        progress: { project, entry: { id: 'edit', new_total: 14, new_total_symbols: 14, added: 0,
+          added_symbols: 0, edited_symbols: 1, added_progress: 0, created_at: '2027-01-01' },
+          added_symbols: 0, game: null, warning: null },
+      })
+      await record().trigger('click')
+      await flushPromises()
+      expect(documentsApi.recordProgress).toHaveBeenCalledOnce()
+      expect(record().attributes('disabled')).toBeDefined()
+      expect(useNotificationsStore().notifications.at(-1)?.message).toContain('Редактура учтена')
+    } finally {
+      wrapper.unmount()
+      vi.mocked(settingsApi.get).mockResolvedValue({ values: {} } as Awaited<ReturnType<typeof settingsApi.get>>)
+    }
   })
 
   beforeEach(() => {

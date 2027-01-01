@@ -25,8 +25,48 @@ fn deadline(entity: &Value) -> Option<i64> {
     entity["deadline"].as_str().and_then(date_days)
 }
 
-fn has_own_plan(entity: &Value) -> bool {
-    deadline(entity).is_some() || number(entity, "personal_goal") > 0.0
+pub(crate) fn has_own_plan(entity: &Value) -> bool {
+    entity["infinite"] != true
+        && (deadline(entity).is_some() || number(entity, "personal_goal") > 0.0)
+}
+
+fn calendar_source(entity: &Value, parent: Option<&Value>) -> bool {
+    if entity["streak_enabled"] == false
+        || parent.is_some_and(|p| {
+            p["stages_enabled"] == false || (p["streak_enabled"] != false && has_own_plan(p))
+        })
+    {
+        return false;
+    }
+    has_own_plan(entity) || parent.is_some() || entity["stages_enabled"] != true
+}
+
+// Evaluate the missed writing days themselves. Newly enabling activity must
+// not retroactively spend freezes, and a switch back keeps yesterday's rule.
+fn calendar_end(
+    entity: &Value,
+    preferences: &crate::streak_preferences::Values,
+    last: i64,
+    today: i64,
+) -> Option<i64> {
+    let end = deadline(entity).unwrap_or(today).min(today);
+    if has_own_plan(entity) {
+        return Some(end);
+    }
+    let first = (last + 1).min(today);
+    crate::streak_preferences::threshold(preferences, &crate::streaks::date_from_days(first))?;
+    let change = preferences
+        .get("streak_change_day")
+        .and_then(Value::as_str)
+        .and_then(date_days);
+    if let Some(boundary) = change.filter(|day| first <= *day && *day < end) {
+        if crate::streak_preferences::threshold(preferences, &crate::streaks::date_from_days(end))
+            .is_none()
+        {
+            return Some(boundary);
+        }
+    }
+    Some(end)
 }
 
 struct WritingDay<'a> {
@@ -72,13 +112,35 @@ impl<'a> WritingDay<'a> {
     }
 }
 
-fn added_today(entity: &Value, day: &WritingDay<'_>) -> f64 {
+fn activity_symbols<'a>(entries: impl Iterator<Item = &'a Value>, unit: &str) -> f64 {
+    let factor = crate::unit_factor(unit).unwrap_or(1.0);
+    entries
+        .map(|entry| {
+            let delta = entry["added_symbols"]
+                .as_f64()
+                .unwrap_or_else(|| number(entry, "added") * factor);
+            // Edited symbols already include the net change. Never add it twice.
+            entry["edited_symbols"]
+                .as_u64()
+                .or_else(|| entry["progress_fact"]["edited_symbols"].as_u64())
+                .map_or(delta.abs(), |edited| delta.abs().max(edited as f64))
+        })
+        .sum()
+}
+
+fn added_today(entity: &mut Value, day: &WritingDay<'_>, activity: bool) -> f64 {
     let entries = entity["progress_entries"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|entry| day.contains(entry));
-    sum_in_unit(entries, entity["unit"].as_str().unwrap_or("symbols"))
+    let unit = entity["unit"].as_str().unwrap_or("symbols");
+    let activity = activity.then(|| activity_symbols(entries.clone(), unit));
+    let added = sum_in_unit(entries, unit);
+    if let Some(value) = activity {
+        entity["activity_today"] = json!(value);
+    }
+    added
 }
 
 fn sum_in_unit<'a>(entries: impl Iterator<Item = &'a Value>, unit: &str) -> f64 {
@@ -147,15 +209,17 @@ fn project_goal(entity: &mut Value, day: &str, added: f64) {
 }
 
 pub(crate) fn project(db: &Connection, entity: &mut Value, day: &str) -> Result<(), String> {
-    project_for_day(entity, &WritingDay::new(db, day)?);
+    // Project creation persists the planning anchor. Activity is computed
+    // solely for a current view or a progress action, never a metadata field.
+    project_for_day(entity, &WritingDay::new(db, day)?, false);
     Ok(())
 }
 
-fn project_for_day(entity: &mut Value, day: &WritingDay<'_>) {
-    let added = added_today(entity, day);
+fn project_for_day(entity: &mut Value, day: &WritingDay<'_>, activity: bool) {
+    let added = added_today(entity, day, activity);
     let mut stages = StageTotals::default();
     for stage in entity["stages"].as_array_mut().into_iter().flatten() {
-        let stage_added = added_today(stage, day);
+        let stage_added = added_today(stage, day, activity);
         project_goal(stage, day.date, stage_added);
         stages.include(stage);
     }
@@ -166,6 +230,7 @@ fn project_for_day(entity: &mut Value, day: &WritingDay<'_>) {
 struct StageTotals {
     count: usize,
     added: f64,
+    activity: f64,
     target: f64,
     rate: f64,
 }
@@ -174,6 +239,7 @@ impl StageTotals {
     fn include(&mut self, stage: &Value) {
         self.count += 1;
         self.added += number(stage, "added_today");
+        self.activity += number(stage, "activity_today");
         if stage["status"] != "в архиве" {
             self.target += stage["today_goal"]
                 .as_f64()
@@ -184,6 +250,9 @@ impl StageTotals {
 }
 
 fn project_parent(entity: &mut Value, day: &str, added: f64, stages: &StageTotals) {
+    if stages.count > 0 && entity.get("activity_today").is_some() {
+        entity["activity_today"] = json!(stages.activity);
+    }
     project_goal(
         entity,
         day,
@@ -320,6 +389,7 @@ impl<'a> ProjectView<'a> {
             .iter()
             .filter(|e| self.day.contains(e));
         let unit = entity["unit"].as_str().unwrap_or("symbols");
+        let activity = activity_symbols(entries.clone(), unit);
         let key = match stage_id {
             Some(id) => format!("stage:{project_id}:{id}"),
             None => format!("project:{project_id}"),
@@ -358,6 +428,7 @@ impl<'a> ProjectView<'a> {
         } else {
             sum_in_unit(entries, unit)
         };
+        entity["activity_today"] = json!(activity);
         project_parent(entity, self.day.date, added, stages);
         overlay_streak(entity, fields, self.day.date);
         Ok(())
@@ -447,7 +518,7 @@ pub(crate) fn record_from_storage(
     stage_id: Option<&str>,
     day: &str,
     now: &str,
-    positive: bool,
+    delta: f64,
 ) -> Result<Vec<crate::game::ProgressReward>, String> {
     // The transaction has already updated the entity, its entries and, for a
     // stage write, the parent's aggregate. Read that snapshot before commit.
@@ -459,8 +530,22 @@ pub(crate) fn record_from_storage(
         )
         .map_err(|e| e.to_string())?;
     let mut payload: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-    project(db, &mut payload, day)?;
-    record(db, &payload, project_id, stage_id, day, now, positive)
+    project_for_day(&mut payload, &WritingDay::new(db, day)?, true);
+    record(db, &payload, project_id, stage_id, day, now, delta)
+}
+
+// Only the portion of the daily rate still due at the start of the day
+// qualifies. A backlog never increases the award, and an advance covering
+// the whole day cannot be paid out by deleting and retyping text.
+fn goal_reward_symbols(entity: &Value, delta: f64) -> Option<f64> {
+    deadline(entity)?;
+    let factor = crate::unit_factor(entity["unit"].as_str().unwrap_or("symbols"))?;
+    let goal = number(entity, "today_goal");
+    let total = number(entity, "total");
+    let due = goal - (total - number(entity, "added_today")).max(0.0);
+    let rate = number(entity, "plan_daily_goal");
+    (delta > 0.0 && total - delta / factor + 1e-9 < goal && due > 1e-9 && rate > 0.0)
+        .then_some(rate.min(due) * factor)
 }
 
 fn store_plan(db: &Connection, table: &str, id: &str, entity: &Value) -> Result<(), String> {
@@ -479,7 +564,7 @@ fn record(
     stage_id: Option<&str>,
     day: &str,
     now: &str,
-    positive: bool,
+    delta: f64,
 ) -> Result<Vec<crate::game::ProgressReward>, String> {
     let mut rewards = Vec::new();
     // The parent without a deadline only displays the aggregate stage plan.
@@ -497,7 +582,11 @@ fn record(
         store_plan(db, "stages", id, stage)?;
     }
 
-    if !positive || !setting(db, "global_streak")? {
+    if !setting(db, "global_streak")? {
+        return Ok(rewards);
+    }
+    let threshold = crate::streak_preferences::effective(db, day)?;
+    if delta <= 0.0 && threshold.is_none() {
         return Ok(rewards);
     }
     let mut state = game_state(db)?;
@@ -514,31 +603,28 @@ fn record(
         .then(|| crate::game::RewardRates::current(db, &state["gamer"]))
         .transpose()?;
     let mut global = global_fields(&state);
-    let parent_is_primary =
-        stage_id.is_none() || (has_own_plan(project) && project["streak_enabled"] != false);
+    // Exactly one owner can advance for an entry, including activity-only
+    // actions. A project's cumulative target combines all of its stages.
+    let (key, entity) = match stage_id {
+        Some(id) if !has_own_plan(project) || project["streak_enabled"] == false => (
+            format!("stage:{project_id}:{id}"),
+            stage.ok_or("progress_scope_mismatch")?,
+        ),
+        _ => (format!("project:{project_id}"), project),
+    };
+    let goal_met = delta > 0.0
+        && has_own_plan(entity)
+        && deadline(entity).is_none_or(|end| date_days(day).is_some_and(|today| today <= end))
+        && entity["today_goal"]
+            .as_f64()
+            .is_some_and(|target| target > 0.0 && number(entity, "total") + 1e-9 >= target);
+    let active =
+        threshold.is_some_and(|minimum| number(entity, "activity_today") + 1e-9 >= minimum as f64);
     let mut completed = false;
-    for (key, entity, primary) in [
-        (
-            format!("project:{project_id}"),
-            parent_is_primary.then_some(project),
-            parent_is_primary,
-        ),
-        (
-            format!("stage:{project_id}:{}", stage_id.unwrap_or_default()),
-            stage,
-            !parent_is_primary,
-        ),
-    ] {
-        let Some(entity) = entity else { continue };
-        if entity["status"] != "активен"
-            || entity["infinite"] == true
-            || entity["streak_enabled"] == false
-            || !entity["today_goal"]
-                .as_f64()
-                .is_some_and(|target| target > 0.0 && number(entity, "total") + 1e-9 >= target)
-        {
-            continue;
-        }
+    if matches!(entity["status"].as_str(), Some("активен" | "active"))
+        && entity["streak_enabled"] != false
+        && (goal_met || active)
+    {
         let mut fields = state["project_game_state"][&key].clone();
         if fields.is_null() {
             fields = json!({});
@@ -559,11 +645,10 @@ fn record(
         if fields["streak_status"] == "Off" && entity["streak_enabled"] == true {
             fields["streak_status"] = json!("No");
         }
-        if fields["streak_status"] == "Off" {
-            continue;
-        }
-        if let Some((length, lost)) = complete(&mut fields, false, day) {
-            if let Some(rates) = rates.as_ref().filter(|_| primary) {
+        if fields["streak_status"] != "Off" {
+            if let (Some((length, lost)), Some(rates)) =
+                (complete(&mut fields, false, day), rates.as_ref())
+            {
                 rewards.extend(crate::game::award_desktop_streak(
                     rates,
                     &mut state["gamer"],
@@ -574,11 +659,19 @@ fn record(
                     lost,
                 ));
             }
-        }
-        state["project_game_state"][&key] = fields;
-        if primary {
-            completed |= streak_summary(state["project_game_state"][&key].get("streaks")).0
-                == date_days(day);
+            if let Some(symbols) =
+                goal_reward_symbols(entity, delta).filter(|_| !portable_account && goal_met)
+            {
+                rewards.extend(crate::game::award_desktop_daily_goal(
+                    rates.as_ref(),
+                    &mut state["gamer"],
+                    &key,
+                    day,
+                    symbols,
+                ));
+            }
+            completed = streak_summary(fields.get("streaks")).0 == date_days(day);
+            state["project_game_state"][&key] = fields;
         }
     }
 
@@ -727,6 +820,43 @@ pub(crate) fn complete(fields: &mut Value, global: bool, day: &str) -> Option<(u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn daily_goal_prices_only_the_due_part_of_the_rate_in_symbols() {
+        let mut entity = json!({"unit":"A4","deadline":"2027-01-31","plan_daily_goal":2,
+            "today_goal":10,"total":11,"added_today":6});
+        // A backlog, a partial advance, and an advance covering the whole day.
+        assert_eq!(goal_reward_symbols(&entity, 10800.0), Some(3600.0));
+        entity["added_today"] = json!(2);
+        assert_eq!(goal_reward_symbols(&entity, 3600.0), Some(1800.0));
+        entity["added_today"] = json!(1);
+        assert_eq!(goal_reward_symbols(&entity, 3600.0), None);
+        entity["added_today"] = json!(3);
+        assert_eq!(goal_reward_symbols(&entity, 1800.0), None);
+        entity["deadline"] = Value::Null;
+        assert_eq!(goal_reward_symbols(&entity, 5400.0), None);
+    }
+
+    #[test]
+    fn stage_activity_uses_absolute_changes_and_explicit_edits_once() {
+        let db = Connection::open_in_memory().unwrap();
+        let mut project = json!({"status":"активен","unit":"A4","stages":[
+            {"unit":"A4","progress_entries":[
+                {"writing_day":"2027-01-02","added":1},
+                {"writing_day":"2027-01-02","added_symbols":-1800.0,"edited_symbols":1825},
+                {"writing_day":"2027-01-01","added_symbols":3000.0}]},
+            {"unit":"A4","progress_entries":[
+                {"writing_day":"2027-01-02","added_symbols":0.0,"edited_symbols":200}]}]});
+        project_for_day(
+            &mut project,
+            &WritingDay::new(&db, "2027-01-02").unwrap(),
+            true,
+        );
+        assert_eq!(project["added_today"], 0.0);
+        assert_eq!(project["activity_today"], 3825.0);
+        assert_eq!(project["stages"][0]["activity_today"], 3625.0);
+        assert_eq!(project["stages"][1]["activity_today"], 200.0);
+    }
 
     #[test]
     fn streak_local_loss_expires_even_when_old_entries_remain_until_completion() {

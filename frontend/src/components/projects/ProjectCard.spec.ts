@@ -117,7 +117,7 @@ describe('ProjectCard', () => {
     expect(wrapper.get('.project-card').classes()).toContain('project-card--with-cover')
   })
 
-  it('shows the project streak only when the global mode and legacy deadline rule allow it', () => {
+  it('shows the active project streak without a plan only in activity mode', async () => {
     const wrapper = mount(ProjectCard, {
       props: {
         project: projectFixture({ streak_length: 6, streak_status: 'Go' }),
@@ -131,6 +131,12 @@ describe('ProjectCard', () => {
 
     expect(wrapper.get('.project-card__streak').attributes('aria-label')).toContain('6 дн.')
     expect(wrapper.get('.project-card__streak').attributes('aria-label')).toContain('продлён сегодня')
+    await wrapper.setProps({ project: projectFixture({ infinite: true, deadline: null, personal_goal: 0, streak_status: 'Go' }) })
+    expect(wrapper.find('.project-card__streak').exists()).toBe(false)
+    await wrapper.setProps({ activityThreshold: 1 })
+    expect(wrapper.find('.project-card__streak').exists()).toBe(true)
+    await wrapper.setProps({ streaksEnabled: false })
+    expect(wrapper.find('.project-card__streak').exists()).toBe(false)
   })
 
   it('enables native dragging while the project order is being edited', () => {

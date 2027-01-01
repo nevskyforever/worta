@@ -5,6 +5,8 @@ import { pencilOutline } from 'ionicons/icons'
 import GameArt from '../game/GameArt.vue'
 import StreakBadge from './StreakBadge.vue'
 import GlobalStreakDialog from './GlobalStreakDialog.vue'
+import WritingActivityDialog from './WritingActivityDialog.vue'
+import type { WritingActivityDay } from '@/core/statistics/writingActivity'
 import { streakIcon } from './streakPresentation'
 import { useLocaleStore } from '@/stores/locale'
 import type { GlobalStreakLoader, GlobalStreakSummary } from '@/types/api'
@@ -12,6 +14,7 @@ import type { GlobalStreakLoader, GlobalStreakSummary } from '@/types/api'
 const props = defineProps<{
   phone?: boolean
   symbols?: number
+  activity?: WritingActivityDay[]
   globalStreak?: GlobalStreakSummary | null
   loadStreak?: GlobalStreakLoader
 }>()
@@ -21,6 +24,8 @@ const streak = computed(() =>
 const locale = useLocaleStore()
 const t = locale.translate
 const showStreak = ref(false)
+const showActivity = ref(false)
+watch(() => props.symbols, value => { if (value == null) showActivity.value = false })
 watch(streak, value => { if (!value) showStreak.value = false })
 </script>
 
@@ -29,14 +34,15 @@ watch(streak, value => { if (!value) showStreak.value = false })
     v-if="symbols != null || streak"
     class="workspace-summaries" :class="{ phone }"
   >
-    <section v-if="symbols != null" class="workspace-summary workspace-summary--today" role="status">
+    <button v-if="symbols != null" type="button" class="workspace-summary workspace-summary--today"
+      aria-haspopup="dialog" :aria-expanded="showActivity" @click="showActivity = true">
       <IonIcon v-if="phone" :icon="pencilOutline" aria-hidden="true" />
-      <div>
-        <p>{{ t('Текущий писательский день') }}</p>
-        <h2>{{ t('Написано сегодня') }}</h2>
-      </div>
-      <strong>{{ locale.formatNumber(symbols, 0) }} {{ locale.formatUnit('symbols', symbols) }}</strong>
-    </section>
+      <span>
+        <span v-if="!phone" class="streak-caption">{{ t('Текущий писательский день') }}</span>
+        <span class="streak-title">{{ t('Написано сегодня') }}</span>
+      </span>
+      <strong aria-live="polite">{{ locale.formatNumber(symbols, 0) }} {{ locale.formatUnit('symbols', symbols) }}</strong>
+    </button>
 
     <button v-if="streak" type="button" class="workspace-summary workspace-summary--streak"
       aria-haspopup="dialog" @click="showStreak = true">
@@ -54,6 +60,7 @@ watch(streak, value => { if (!value) showStreak.value = false })
         show-max
       />
     </button>
+    <WritingActivityDialog v-if="showActivity" :activity="activity" @close="showActivity = false" />
     <GlobalStreakDialog v-if="streak && showStreak" :streak="streak" :load-streak="loadStreak" @close="showStreak = false" />
   </div>
 </template>
@@ -78,44 +85,37 @@ watch(streak, value => { if (!value) showStreak.value = false })
   border-radius: var(--nf-radius-md);
   background: var(--nf-color-surface);
   box-shadow: var(--nf-shadow-card);
-}
-
-.workspace-summary--today {
-  border-left-color: var(--nf-color-success);
-}
-
-.workspace-summaries:not(.phone) .workspace-summary:only-child,
-.workspace-summaries:not(.phone) .workspace-summary--streak:first-child { grid-column: 1 / -1; }
-.workspace-summary--streak {
   flex-wrap: wrap;
   cursor: pointer;
   color: var(--nf-color-text);
   text-align: start;
   font: inherit;
 }
+.workspace-summaries:not(.phone) .workspace-summary:only-of-type { grid-column: 1 / -1; }
+.workspace-summary--today { border-left-color: var(--nf-color-success); }
+.workspace-summary--today:is(:hover, :focus-visible) { border-color: var(--nf-color-success); }
 .workspace-summary--streak:is(:hover, :focus-visible) { border-color: var(--nf-color-accent); }
 .streak-caption, .streak-title { display: block; }
 
-.workspace-summary p,
-.workspace-summary h2,
 .workspace-summary strong {
   margin: 0;
 }
 
-.workspace-summary p, .streak-caption {
+.streak-caption {
   color: var(--nf-color-text-muted);
   font-size: 0.72rem;
   font-weight: 700;
 }
 
-.workspace-summary h2, .streak-title {
+.streak-title {
   margin-top: var(--nf-space-1);
   font-family: var(--nf-font-serif);
   font-size: 1.08rem;
 }
 
 .workspace-summary--today strong {
-  min-width: max-content;
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--nf-color-success);
   font-size: clamp(1.05rem, 1.8vw, 1.32rem);
   text-align: right;
@@ -162,8 +162,7 @@ watch(streak, value => { if (!value) showStreak.value = false })
 .phone .workspace-summary + .workspace-summary { border-left: 1px solid var(--nf-color-border); }
 .phone ion-icon { grid-row: 1 / 3; align-self: center; color: var(--nf-color-primary); font-size: 1.4rem; }
 .phone .phone-streak-art { grid-row: 1 / 3; align-self: center; }
-.phone p { display: none; }
-.phone h2, .phone .streak-title { margin: 0; font: 500 .75rem var(--nf-font-sans, sans-serif); color: var(--nf-color-text-muted); }
+.phone .streak-title { margin: 0; font: 500 .75rem var(--nf-font-sans, sans-serif); color: var(--nf-color-text-muted); }
 .phone .workspace-summary strong { min-width: 0; color: var(--nf-color-text); font-size: .92rem; text-align: left; }
 @media (max-width: 359px) {
   .phone ion-icon, .phone .phone-streak-art { display: none; }

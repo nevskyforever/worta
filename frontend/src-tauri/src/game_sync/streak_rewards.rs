@@ -1,4 +1,5 @@
-//! Version 23 retains the signed v1 project fact. Only the account credit
+//! Version 23 retains the signed v1 fact. Version 24 binds the activity rule
+//! and a separate daily goal to the exact writing fact. Only the account credit
 //! knows the owner's active effects and the selected streak history.
 use super::*;
 use crate::game::{self, ProgressReward};
@@ -60,6 +61,39 @@ fn pricing(
     Ok((reward, extras))
 }
 
+fn price_with_goal(
+    base: &Value,
+    source: &Value,
+    length: usize,
+    minutes: i64,
+    goal: &Value,
+) -> Result<(Value, Vec<ProgressReward>)> {
+    let symbols = if goal.is_null() { 0. } else { float(goal)? };
+    if source["action"]["rewards_enabled"] == false && (length > 0 || symbols > 0.) {
+        return Err("game_invalid_rule".into());
+    }
+    let (mut reward, mut extras) = pricing(base, source, length, minutes)?;
+    if symbols > 0. {
+        if source["version"] != 24 || amount(&source["action"]["fact"]["delta"])? <= 0 {
+            return Err("game_invalid_rule".into());
+        }
+        let bonus = game::portable_daily_goal_reward(
+            base,
+            text(&source["header"], "updated_at")?,
+            minutes,
+            symbols,
+        )?;
+        change(&mut reward, "coins", amount(&decimal(bonus.coins)?)?)?;
+        change(
+            &mut reward,
+            "experience",
+            amount(&decimal(bonus.experience)?)?,
+        )?;
+        extras.push(bonus);
+    }
+    Ok((reward, extras))
+}
+
 pub(crate) fn price_credit(
     db: &Connection,
     account: &str,
@@ -68,27 +102,38 @@ pub(crate) fn price_credit(
     credit: &mut Value,
 ) -> Result<Vec<ProgressReward>> {
     let enabled = crate::daily_goals::setting(db, "global_streak")?;
-    let eligible = if enabled {
+    let activity = source["version"] == 24;
+    let mut goal = decimal(0.)?;
+    let eligible = if activity && enabled {
+        FreezeHistory::activity(db, account, source, parent(credit)?, true)?.map(|day| {
+            goal = day.goal;
+            day.length
+        })
+    } else if enabled {
         FreezeHistory::reward_days(db, account, source, parent(credit)?, true)?
     } else {
         None
     };
     let length = eligible.unwrap_or(0);
     let minutes = game::reward_offset(db, text(&source["header"], "updated_at")?)?;
-    let (reward, extras) = pricing(base, source, length, minutes)?;
+    let (reward, extras) = price_with_goal(base, source, length, minutes, &goal)?;
     let writing = source["action"]["kind"] == "writing";
-    // A global growth action is always tied to its preceding v23 credit.
+    // A global growth action is always tied to its preceding account credit.
     let global = &base["global_streak"];
     let may_grow = writing
         && eligible.is_some()
         && global["enabled"] == true
         && global["last_reward_day"].as_str() < source["action"]["fact"]["writing_day"].as_str();
-    if length > 0
+    if activity
+        || length > 0
         || may_grow
         || reward != source["action"]["reward"]
         || (!writing && base["specialty"]["selected"] == "finisher")
     {
-        credit["version"] = json!(23);
+        credit["version"] = if activity { json!(24) } else { json!(23) };
+        if activity {
+            credit["action"]["goal_symbols"] = goal;
+        }
         credit["action"]["streak_days"] = json!(length);
         credit["action"]["utc_offset_minutes"] = json!(minutes);
         credit["action"]["reward"] = reward;
@@ -105,6 +150,20 @@ pub(super) fn verify_days(
 ) -> Result<()> {
     // Opting out is device-local. Positive claims always require both proofs.
     let length = days(e)?;
+    if (e["version"] == 24) != (source["version"] == 24) {
+        return Err("game_invalid_rule".into());
+    }
+    if e["version"] == 24 {
+        let goal = &e["action"]["goal_symbols"];
+        if length > 0 || amount(goal)? > 0 {
+            let day = FreezeHistory::activity(db, account, source, parent(e)?, local)?
+                .ok_or("game_invalid_rule")?;
+            if length != day.length || goal != &day.goal {
+                return Err("game_invalid_rule".into());
+            }
+        }
+        return Ok(());
+    }
     if length > 0
         && FreezeHistory::reward_days(db, account, source, parent(e)?, local)? != Some(length)
     {
@@ -115,7 +174,14 @@ pub(super) fn verify_days(
 
 pub(super) fn verify_amount(base: &Value, e: &Value, source: &Value) -> Result<()> {
     if e["header"]["updated_at"] != source["header"]["updated_at"]
-        || pricing(base, source, days(e)?, offset(e)?)?.0 != e["action"]["reward"]
+        || price_with_goal(
+            base,
+            source,
+            days(e)?,
+            offset(e)?,
+            &e["action"]["goal_symbols"],
+        )?
+        .0 != e["action"]["reward"]
     {
         return Err("game_invalid_rule".into());
     }
@@ -135,7 +201,8 @@ pub(super) fn verify_credit(
 }
 
 pub(super) fn verify_parent(e: &Value, credit: &Value, source: &Value) -> Result<()> {
-    if credit["version"] != 23
+    if credit["version"] != e["version"]
+        || (source["version"] == 24) != (credit["version"] == 24)
         || credit["action"]["kind"] != "reward"
         || credit["action"]["project_action_id"] != source["header"]["event_id"]
         || credit["header"]["updated_at"] != e["header"]["updated_at"]

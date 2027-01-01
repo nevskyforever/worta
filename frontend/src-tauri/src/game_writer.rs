@@ -1,4 +1,4 @@
-//! Positive local domain-event capture. Remote Progress never calls this writer.
+//! Local domain-event capture. Remote Progress never calls this writer.
 use crate::{
     document_codec::canonical, game_codec, game_migration, game_projection, game_sync,
     progress_codec, project_metadata_sync as metadata,
@@ -133,7 +133,7 @@ fn capture_growth(
         "global_streak",
         &json!([day, refs]),
     );
-    let e = json!({"version":23,"header":game_migration::header(db,scope,None,None,&id,&parents,"native-game-v1",now)?,"action":{"kind":"global_streak","writing_day":day,"project_action_ids":refs,"before":base["global_streak"],"after":after,"reward":reward}});
+    let e = json!({"version":credit["version"],"header":game_migration::header(db,scope,None,None,&id,&parents,"native-game-v1",now)?,"action":{"kind":"global_streak","writing_day":day,"project_action_ids":refs,"before":base["global_streak"],"after":after,"reward":reward}});
     game_sync::preserve(db, &scope.account_id, &e, "unsealed")?;
     let next = game_sync::rebuild_chain(db, &scope.account_id, "account", &id)?;
     let mut out = game_projection::materialize_account(before, &next)?;
@@ -152,8 +152,10 @@ fn capture_growth(
             .and_then(|v| v.parse().ok())
             .ok_or("invalid_game_payload")?,
     };
-    crate::game::append_progress_notifications(&mut out, &id, &[bonus], now)
-        .map_err(|e| e.to_string())?;
+    if source["action"]["rewards_enabled"] != false && (bonus.coins > 0. || bonus.experience > 0.) {
+        crate::game::append_progress_notifications(&mut out, &id, &[bonus], now)
+            .map_err(|e| e.to_string())?;
+    }
     db.execute(
         "DELETE FROM cloud_game_tips WHERE account_id=?1 AND owner_key='account'",
         [&scope.account_id],
@@ -609,8 +611,60 @@ pub fn already_recorded(
     let Some(scope) = scope(db, p)? else {
         return Ok(false);
     };
-    db.query_row("SELECT EXISTS(SELECT 1 FROM cloud_game_sources s JOIN cloud_game_events g ON g.account_id=s.account_id AND g.event_id=s.project_action_id JOIN cloud_game_events r ON r.account_id=s.account_id AND r.event_id=s.reward_action_id WHERE s.account_id=?1 AND g.project_id=?3 AND r.scope='account' AND (s.source_key=?2 OR (?4 IS NOT NULL AND g.stage_id IS ?5 AND json_extract(CAST(substr(g.canonical_frame,21) AS TEXT),'$.action.kind')='writing' AND json_extract(CAST(substr(g.canonical_frame,21) AS TEXT),'$.action.fact.entry_id')=?4 AND json_extract(CAST(substr(g.canonical_frame,21) AS TEXT),'$.action.fact.delta')=?6)))",params![scope.account_id,source,p,entry,stage,format!("{delta:.6}")],|r|r.get(0)).map_err(sql)
+    db.query_row("SELECT EXISTS(SELECT 1 FROM cloud_game_sources s JOIN cloud_game_events g ON g.account_id=s.account_id AND g.event_id=s.project_action_id JOIN cloud_game_events r ON r.account_id=s.account_id AND r.event_id=s.reward_action_id WHERE s.account_id=?1 AND g.project_id=?3 AND r.scope='account' AND (s.source_key=?2 OR (?4 IS NOT NULL AND json_extract(CAST(substr(g.canonical_frame,21) AS TEXT),'$.action.progress_entity_id')=COALESCE('stage:'||?5,'project') AND json_extract(CAST(substr(g.canonical_frame,21) AS TEXT),'$.action.kind')='writing' AND json_extract(CAST(substr(g.canonical_frame,21) AS TEXT),'$.action.fact.entry_id')=?4 AND json_extract(CAST(substr(g.canonical_frame,21) AS TEXT),'$.action.fact.delta')=?6)))",params![scope.account_id,source,p,entry,stage,format!("{delta:.6}")],|r|r.get(0)).map_err(sql)
 }
+// All contributions are bound to their historical heads. Using the mutable
+// sum from the project card would let a later edit change an earlier reward.
+fn stage_progress(db: &Connection, account: &str, project: &str) -> Result<Value> {
+    let mut query = db
+        .prepare(
+            "SELECT s.id,t.event_id FROM stages s JOIN cloud_progress_tips t
+        ON t.project_id=s.project_id AND t.entity_id='stage:'||s.id
+        WHERE t.account_id=?1 AND s.project_id=?2",
+        )
+        .map_err(sql)?;
+    let mut rows = query
+        .query_map(params![account, project], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(sql)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(sql)?;
+    rows.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
+    if rows.windows(2).any(|w| w[0].0 == w[1].0) {
+        return Err("game_noncommutative_conflict".into());
+    }
+    Ok(Value::Array(
+        rows.into_iter()
+            .map(|(stage, id)| json!({"stage_id":stage,"progress_event_id":id}))
+            .collect(),
+    ))
+}
+
+/// A queued domain event may run after several more saves. Pin the stage
+/// balances while the progress transaction still owns the original heads.
+pub(crate) fn pin_stage_progress(
+    db: &Connection,
+    project: &str,
+    context: &mut Value,
+) -> Result<()> {
+    let Some(scope) = scope(db, project)? else {
+        return Ok(());
+    };
+    let plan: String = db
+        .query_row(
+            "SELECT payload_json FROM projects WHERE id=?1",
+            [project],
+            |row| row.get(0),
+        )
+        .map_err(sql)?;
+    let owner: Value = serde_json::from_str(&plan).map_err(|_| "invalid_game_payload")?;
+    if game_sync::aggregate_owner(&owner) && crate::daily_goals::setting(db, "global_streak")? {
+        context["stage_progress"] = stage_progress(db, &scope.account_id, project)?;
+    }
+    Ok(())
+}
+
 /// Returns false for a local-only/unmigrated owner. An active owner with an
 /// unsupported effect retains its exact local change and blocks completeness.
 pub fn capture_domain(
@@ -630,14 +684,27 @@ pub fn capture_domain(
         return Ok(false);
     };
     let a = &scope.account_id;
-    let key = canonical(&json!([p, s]));
+    let writing = kind == "ProgressAdded";
+    let track = writing && crate::daily_goals::setting(db, "global_streak")?;
+    let rewards = crate::game::GameApplicationService::enabled(db);
+    if writing && !track && (!rewards || delta <= 0.) {
+        return Ok(false);
+    }
+    let aggregate = if track && s.is_some() {
+        let view =
+            metadata::authority_view(db, a, p).map_err(|_| "game_project_authority_unresolved")?;
+        let root = json!({"project_id":p,"metadata_event_id":view.head_event_id});
+        game_sync::aggregate_owner(&game_sync::owner_settings(db, a, &root)?)
+    } else {
+        false
+    };
+    let owner_stage = if aggregate { None } else { s };
+    let key = canonical(&json!([p, owner_stage]));
     let active:bool=db.query_row("SELECT count(*)=2 FROM cloud_game_migrations WHERE account_id=?1 AND owner_key IN ('account',?2) AND lifecycle='active'",params![a,key],|r|r.get(0)).map_err(sql)?;
     if !active {
         return Ok(false);
     };
-    if !(kind == "ProgressAdded" && delta > 0.0
-        || matches!(kind, "ProjectCompleted" | "StageCompleted"))
-    {
+    if !(writing || matches!(kind, "ProjectCompleted" | "StageCompleted")) {
         return Ok(false);
     };
     if matches!(kind, "ProjectCompleted" | "StageCompleted")
@@ -647,7 +714,7 @@ pub fn capture_domain(
     }
     db.execute_batch("SAVEPOINT game_ordinary_writer")
         .map_err(sql)?;
-    let result = (|| -> Result<()> {
+    let result = (|| -> Result<bool> {
         let before: Value =
             serde_json::from_str(before_raw).map_err(|_| "game_unsupported_local_mutation")?;
         let account_base = game_projection::account_base(&before)
@@ -697,7 +764,7 @@ pub fn capture_domain(
                 db,
                 &scope,
                 Some(p),
-                s,
+                owner_stage,
                 &id,
                 &parents,
                 "native-game-v1",
@@ -705,8 +772,35 @@ pub fn capture_domain(
             )?;
             let (coins, experience) = game_sync::writing_coefficients(&account_base)?;
             let mut action = json!({"kind":"writing","progress_event_id":progress.header.event_id,"progress_entity_id":ep,"fact":progress.entries[0],"inspiration":account_base["inspiration"],"writing_bonus":account_base["writing_bonus"],"coin_coefficient":coins,"experience_coefficient":experience,"reward":{"coins":"0.000000","experience":"0.000000"}});
+            let settings = game_sync::owner_settings(db, a, &h)?;
+            let tracking = track && settings["streak_enabled"] != false;
+            let threshold = if tracking {
+                crate::streak_preferences::effective(db, &progress.entries[0].writing_day)?
+            } else {
+                None
+            };
+            if (!tracking && !rewards) || (delta <= 0. && threshold.is_none()) {
+                return Ok(false);
+            }
+            let activity = progress.entries[0].edited_symbols.is_some()
+                || tracking
+                    && (threshold.is_some()
+                        || settings["deadline"].is_string()
+                        || settings["personal_goal"].as_f64().unwrap_or_default() > 0.
+                        || !rewards
+                        || aggregate);
+            if activity {
+                action["activity_threshold"] = json!(threshold);
+                action["rewards_enabled"] = json!(rewards);
+                if aggregate {
+                    action["stage_progress"] = match context.get("stage_progress") {
+                        Some(refs) => refs.clone(),
+                        None => stage_progress(db, a, p)?,
+                    };
+                }
+            }
             action["reward"] = game_sync::writing_reward(&action, "native-game-v1")?;
-            json!({"version":1,"header":h,"action":action})
+            json!({"version":if activity{24}else{1},"header":h,"action":action})
         } else {
             if (kind == "StageCompleted") != s.is_some() {
                 return Err("game_scope_mismatch".into());
@@ -755,8 +849,13 @@ pub fn capture_domain(
             .ok_or("invalid_game_payload")?
             .to_string();
         let rid = game_sync::stable_action_id(&scope.canonical_user_id, "reward", &json!(id));
-        let r = json!({"version":1,"header":game_migration::header(db,&scope,None,None,&rid,&account_parents,"native-game-v1",now)?,"action":{"kind":"reward","project_action_id":id,"project_id":p,"reward_id":format!("reward:{id}"),"reward":g["action"]["reward"]}});
-        // Validate the domain consumer's original v1 mutation independently
+        let mut r = json!({"version":g["version"],"header":game_migration::header(db,&scope,None,None,&rid,&account_parents,"native-game-v1",now)?,"action":{"kind":"reward","project_action_id":id,"project_id":p,"reward_id":format!("reward:{id}"),"reward":g["action"]["reward"]}});
+        if g["version"] == 24 {
+            r["action"]["streak_days"] = json!(0);
+            r["action"]["goal_symbols"] = json!("0.000000");
+            r["action"]["utc_offset_minutes"] = json!(0);
+        }
+        // Validate the original writing mutation independently
         // before replacing it with the fully priced account projection.
         let expected = game_sync::transition_with_source(
             &r,
@@ -768,7 +867,6 @@ pub fn capture_domain(
         if after_base != expected {
             return Err("game_unsupported_local_mutation".into());
         }
-        let mut r = r;
         let extras = game_sync::price_credit(db, a, &account_base, &g, &mut r)?;
         game_sync::queue_reward_pair(db, a, source_key, &g, &r)?;
         let project_snapshot = game_sync::rebuild_chain(db, a, &key, &id)?;
@@ -799,7 +897,7 @@ pub fn capture_domain(
             db.execute("INSERT INTO cloud_game_projection VALUES(?1,?2,?3,?4,?5) ON CONFLICT(account_id,owner_key) DO UPDATE SET head_event_id=excluded.head_event_id,snapshot_json=excluded.snapshot_json,generation=excluded.generation",params![a,owner,id,canonical(value),revision]).map_err(sql)?;
         }
         db.execute("INSERT INTO cloud_game_write_intents(account_id,event_id,payload_json,prior_payload_json) VALUES(?1,?2,?3,?4)",params![a,rid,next.to_string(),before_raw]).map_err(sql)?;
-        if kind == "ProgressAdded" && r["version"] == 23 {
+        if track && matches!(r["version"].as_u64(), Some(23 | 24)) {
             let level = account_base["level"]
                 .as_u64()
                 .ok_or("invalid_game_payload")?;
@@ -809,7 +907,7 @@ pub fn capture_domain(
             }
         }
         *after = next;
-        Ok(())
+        Ok(true)
     })();
     if result.is_err() {
         db.execute_batch("ROLLBACK TO game_ordinary_writer")
@@ -818,7 +916,7 @@ pub fn capture_domain(
     db.execute_batch("RELEASE game_ordinary_writer")
         .map_err(sql)?;
     match result {
-        Ok(()) => Ok(true),
+        Ok(captured) => Ok(captured),
         Err(code) if code == "game_storage_error" => Err(code),
         Err(code) => {
             // This local mutation still follows the existing product rules. It
@@ -876,6 +974,21 @@ mod tests {
         metadata::MetadataScope,
         Value,
     ) {
+        seed_plan(infinite, initial, personal_goal, staged, None)
+    }
+
+    fn seed_plan(
+        infinite: bool,
+        initial: Option<Value>,
+        personal_goal: f64,
+        staged: bool,
+        deadline: Option<String>,
+    ) -> (
+        Connection,
+        std::path::PathBuf,
+        metadata::MetadataScope,
+        Value,
+    ) {
         let directory = std::env::temp_dir().join(format!(
             "worta-game-writer-{}",
             metadata::new_event_id().unwrap()
@@ -910,7 +1023,7 @@ mod tests {
         )
         .unwrap();
         db.execute("INSERT INTO cloud_sync_project_bootstraps(project_id,account_id,device_id,bootstrap_id,mode,phase,created_at,updated_at) VALUES('P1','local',?1,?2,'upload_existing','prepared',?3,?3)",params![scope.device_id,h["bootstrap_id"].as_str(),NOW]).unwrap();
-        let e = json!({"version":1,"header":{"account_id":scope.canonical_user_id,"project_id":"P1","entity_id":"P1","device_id":scope.device_id,"bootstrap_id":h["bootstrap_id"],"event_id":h["metadata_event_id"],"revision":1,"generation":1,"operation":"create","parent_event_ids":[],"updated_at":NOW},"metadata":{"name":"Project","goal":if personal_goal>0.0{json!(1000)}else{Value::Null},"infinite":infinite,"unit":"symbols","status":"active","deadline":null,"personal_goal":personal_goal as i64,"auto_freeze":true,"streak_enabled":true,"work_method":"manual","stages_enabled":staged,"combine_stage_mindmaps":false},"deleted_at":null});
+        let e = json!({"version":1,"header":{"account_id":scope.canonical_user_id,"project_id":"P1","entity_id":"P1","device_id":scope.device_id,"bootstrap_id":h["bootstrap_id"],"event_id":h["metadata_event_id"],"revision":1,"generation":1,"operation":"create","parent_event_ids":[],"updated_at":NOW},"metadata":{"name":"Project","goal":if personal_goal>0.0{json!(1000)}else{Value::Null},"infinite":infinite,"unit":"symbols","status":"active","deadline":deadline,"personal_goal":personal_goal as i64,"auto_freeze":true,"streak_enabled":true,"work_method":"manual","stages_enabled":staged,"combine_stage_mindmaps":false},"deleted_at":null});
         if personal_goal > 0.0 {
             db.execute("UPDATE projects SET goal=1000 WHERE id='P1'", [])
                 .unwrap();
@@ -1117,6 +1230,153 @@ mod tests {
     }
 
     #[test]
+    fn synced_activity_and_goal_pay_independently_for_parent_and_single_project() {
+        for staged in [false, true] {
+            let (mut db, path, scope, _) =
+                seed_plan(false, None, 100., staged, Some("2099-12-31".into()));
+            db.execute_batch("INSERT INTO settings(key,value_json) VALUES('global_streak','true'),('game_mode','true'),
+                ('streak_mode',json_quote('activity')),('streak_min_symbols','60')").unwrap();
+            activate_progress(&mut db, &path, &scope);
+            let stage = staged.then_some("S1");
+            for (index, total) in [40., 20., 100., 20., 100.].into_iter().enumerate() {
+                let heads = crate::progress_sync::local_heads(&db, "P1", stage).unwrap();
+                crate::with_test_sqlite_root(path.parent().unwrap(), || {
+                    crate::add_progress_sqlite(
+                        "P1".into(),
+                        stage.map(String::from),
+                        total,
+                        None,
+                        heads,
+                    )
+                    .unwrap();
+                });
+                // Multiple stage saves can arrive before the first account event is processed.
+                if staged {
+                    if index < 4 {
+                        continue;
+                    }
+                    // All events are in the same second and their opaque IDs
+                    // sort in reverse. Only the original order is meaningful.
+                    db.execute("UPDATE domain_events SET created_at=(SELECT min(created_at) FROM domain_events), event_id='queued-'||(10-rowid)",[]).unwrap();
+                }
+                assert_eq!(
+                    crate::game::process_pending_events(&mut db, 100)
+                        .unwrap()
+                        .processed,
+                    if staged { 5 } else { 1 }
+                );
+                let blockers: Vec<String> = db
+                    .prepare("SELECT code FROM cloud_game_blockers")
+                    .unwrap()
+                    .query_map([], |r| r.get(0))
+                    .unwrap()
+                    .collect::<rusqlite::Result<_>>()
+                    .unwrap();
+                assert!(blockers.is_empty(), "{staged} {total} {blockers:?}");
+            }
+            let frames: Vec<Vec<u8>> = db
+                .prepare(
+                    "SELECT canonical_frame FROM cloud_game_events WHERE revision>1 ORDER BY rowid",
+                )
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            let events = frames
+                .iter()
+                .map(|f| game_codec::unframe(f, f[9] == 12).unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|e| e["action"]["kind"] == "global_streak")
+                    .count(),
+                1
+            );
+            let credits = events
+                .iter()
+                .filter(|e| e["action"]["kind"] == "reward")
+                .collect::<Vec<_>>();
+            assert_eq!(credits.len(), 5);
+            for (i, e) in credits.iter().enumerate() {
+                assert_eq!(e["version"], 24);
+                assert_eq!(e["action"]["streak_days"], if i == 1 { 1 } else { 0 });
+                assert_eq!(
+                    e["action"]["goal_symbols"],
+                    if i == 2 { "100.000000" } else { "0.000000" }
+                );
+            }
+            assert_eq!(credits[2]["action"]["reward"]["coins"], "28.000000");
+            assert_eq!(credits[2]["action"]["reward"]["experience"], "600.000000");
+            let display = game_sync::FreezeHistory::current(&db, "local")
+                .unwrap()
+                .display(&db, "local", "P1", None)
+                .unwrap()
+                .unwrap();
+            assert_eq!(display.fields["streaks"].as_array().unwrap().len(), 1);
+            if staged {
+                assert_eq!(events[0]["action"]["stage_progress"][0]["stage_id"], "S1");
+                assert!(events[0]["header"]["stage_id"].is_null());
+            }
+            drop(db);
+            std::fs::remove_file(&path).unwrap();
+            std::fs::remove_dir(path.parent().unwrap()).unwrap();
+        }
+    }
+
+    #[test]
+    fn longer_local_streak_replaces_today_without_another_global_reward() {
+        let clock = Connection::open_in_memory().unwrap();
+        let today = crate::streaks::logical_writing_day(&clock).unwrap();
+        let yesterday =
+            crate::streaks::date_from_days(crate::streaks::date_days(&today).unwrap() - 1);
+        let initial = json!({"gamer":game_projection::defaults(),
+            "global_streak":{"global_streaks":[today],"max_global_streak":1,"last_global_streak_bonus":today},
+            "project_game_state":{"project:P1":{"streaks":[yesterday],"max_streak":1}}});
+        let (mut db, path, scope, _) = seed_with_source(true, Some(initial), 0.);
+        db.execute_batch("INSERT INTO settings(key,value_json) VALUES('global_streak','true'),('game_mode','true'),
+            ('streak_mode',json_quote('activity'))").unwrap();
+        let head = activate_progress(&mut db, &path, &scope);
+        crate::with_test_sqlite_root(path.parent().unwrap(), || {
+            crate::add_progress_sqlite("P1".into(), None, 0., Some(1), Some(vec![head])).unwrap();
+        });
+        assert_eq!(
+            crate::game::process_pending_events(&mut db, 100)
+                .unwrap()
+                .processed,
+            1
+        );
+        let state =
+            game_projection::account_base(&crate::daily_goals::game_state(&db).unwrap()).unwrap();
+        assert_eq!(
+            state["global_streak"]["history"].as_array().unwrap().len(),
+            2
+        );
+        assert_eq!(state["global_streak"]["last_reward_day"], today);
+        let head = game_sync::tips(&db, "local", "account")
+            .unwrap()
+            .pop()
+            .unwrap();
+        let frame: Vec<u8> = db
+            .query_row(
+                "SELECT canonical_frame FROM cloud_game_events WHERE event_id=?1",
+                [head],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let action = &game_codec::unframe(&frame, false).unwrap()["action"];
+        assert_eq!(action["kind"], "global_streak");
+        assert_eq!(
+            action["reward"],
+            json!({"coins":"0.000000","experience":"0.000000"})
+        );
+        drop(db);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
     fn synced_streak_waits_for_the_displayed_cumulative_target() {
         let (mut db, path, scope, _) = seed_with_source(false, None, 100.0);
         db.execute_batch("INSERT INTO settings(key,value_json) VALUES('global_streak','true'),('game_mode','true')").unwrap();
@@ -1147,7 +1407,7 @@ mod tests {
         for (total, length) in [(150.0, 0), (200.0, 1)] {
             let heads = crate::progress_sync::local_heads(&db, "P1", None).unwrap();
             crate::with_test_sqlite_root(path.parent().unwrap(), || {
-                crate::add_progress_sqlite("P1".into(), None, total, heads).unwrap();
+                crate::add_progress_sqlite("P1".into(), None, total, None, heads).unwrap();
             });
             assert_eq!(
                 crate::game::process_pending_events(&mut db, 100)
@@ -1303,20 +1563,25 @@ mod tests {
 
     #[test]
     fn production_daily_goal_grows_global_streak_and_peer_applies_once() {
-        verify_goal_peer(false, false);
+        verify_goal_peer(false, false, false);
     }
 
     #[test]
     fn synced_calendar_peer_replays_credits_and_one_shared_freeze() {
-        verify_goal_peer(true, false);
+        verify_goal_peer(true, false, false);
     }
 
     #[test]
     fn synced_streak_uses_forecast_before_level_up_and_rejects_repricing() {
-        verify_goal_peer(false, true);
+        verify_goal_peer(false, true, false);
     }
 
-    fn verify_goal_peer(calendar: bool, extension: bool) {
+    #[test]
+    fn synced_edit_without_growth_extends_both_streaks_and_peer_replays_once() {
+        verify_goal_peer(false, false, true);
+    }
+
+    fn verify_goal_peer(calendar: bool, extension: bool, activity: bool) {
         let mut initial = calendar.then(|| {
             let mut state=json!({"gamer":serde_json::from_str::<Value>(include_str!("../../src/cloud/__fixtures__/gameLegacyDefaultsV1.json")).unwrap()});
             state["gamer"]["items"]=json!({"Предметы":{"Заморозка":2}});
@@ -1344,7 +1609,11 @@ mod tests {
             ]);
             initial = Some(state);
         }
-        let (mut db, path, scope, _) = seed_with_source(false, initial, 100.0);
+        let (mut db, path, scope, _) =
+            seed_with_source(activity, initial, if activity { 0. } else { 100. });
+        if activity {
+            db.execute_batch("INSERT INTO settings(key,value_json) VALUES('streak_mode',json_quote('activity')),('streak_min_symbols','60')").unwrap();
+        }
         db.execute_batch("INSERT INTO settings(key,value_json) VALUES('global_streak','true'),('game_mode','true')").unwrap();
         let event_id = activate_progress(&mut db, &path, &scope);
         if extension {
@@ -1376,7 +1645,14 @@ mod tests {
             crate::add_progress_sqlite(
                 "P1".into(),
                 None,
-                if calendar { 300.0 } else { 100.0 },
+                if calendar {
+                    300.0
+                } else if activity {
+                    0.0
+                } else {
+                    100.0
+                },
+                activity.then_some(60),
                 Some(vec![event_id]),
             )
         });
@@ -1420,6 +1696,10 @@ mod tests {
             assert_eq!(state["level"], 2);
             assert_eq!(state["experience"], "4400.000000");
             assert_eq!(state["coins"], "320.000000");
+        } else if activity {
+            assert_eq!(state["coins"], "100.000000");
+            assert_eq!(state["experience"], "0.000000");
+            assert_eq!(state["productive_actions"], 0);
         } else {
             assert_eq!(state["coins"], "110.000000");
             assert_eq!(state["experience"], "500.000000");
@@ -1474,8 +1754,28 @@ mod tests {
             let project = frame[9] == 12;
             let e = game_codec::unframe(frame, project).unwrap();
             let h = &e["header"];
+            if activity {
+                assert_eq!(e["version"], 24);
+                if project {
+                    assert_eq!(e["action"]["fact"]["edited_symbols"], 60);
+                } else if e["action"]["kind"] == "reward" {
+                    assert_eq!(e["action"]["streak_days"], 1);
+                    let mut forged = e.clone();
+                    forged["action"]["goal_symbols"] = json!("60.000000");
+                    assert_eq!(
+                        game_sync::dependencies(&peer, "local", &scope.canonical_user_id, &forged)
+                            .unwrap_err(),
+                        "game_invalid_rule"
+                    );
+                }
+            }
             if extension && !project {
-                assert_eq!(e["version"], 23);
+                assert_eq!(e["version"], 24);
+                if e["action"]["kind"] == "reward" {
+                    // A personal daily target without a deadline keeps the
+                    // local and global awards only.
+                    assert_eq!(e["action"]["goal_symbols"], "0.000000");
+                }
                 let mut forged = e.clone();
                 if e["action"]["kind"] == "reward" {
                     assert_eq!(e["action"]["streak_days"], 2);
@@ -2534,7 +2834,7 @@ mod tests {
                 db.execute_batch("INSERT INTO settings(key,value_json) VALUES('global_streak','true'),('game_mode','true')").unwrap();
                 let event = activate_progress(&mut db, &path, &scope);
                 crate::with_test_sqlite_root(path.parent().unwrap(), || {
-                    crate::add_progress_sqlite("P1".into(), None, 100., Some(vec![event]))
+                    crate::add_progress_sqlite("P1".into(), None, 100., None, Some(vec![event]))
                 })
                 .unwrap();
                 db.execute("UPDATE domain_events SET created_at=strftime('%Y-%m-%dT%H:%M:%SZ',created_at,'+5 seconds') WHERE event_type='ProgressAdded'", []).unwrap();

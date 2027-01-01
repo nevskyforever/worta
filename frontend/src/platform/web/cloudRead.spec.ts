@@ -83,6 +83,43 @@ function selectivePage(next: number, blocked: string[], deferred: number[], item
   })
 }
 
+it('recovers the last recorded manuscript on the same device without crediting a remote sync', async () => {
+  webHistory()
+  const project = structuredClone(base)
+  project.metadata!.work_method = 'app'
+  project.metadata!.unit = 'symbols'
+  rows = [await item(project, 1)]
+  const { account_id, device_id } = project.header
+  const write = async (text: string, deviceId = device_id) => {
+    const scope = { accountId:'local', canonicalUserId:account_id, deviceId }
+    const draft = { kind:'document' as const, projectId:'project', stageId:null, cursor:high,
+      eventId:crypto.randomUUID(), title:'Draft',
+      content:{type:'doc',content:[{type:'paragraph',content:[{type:'text',text}]}]} }
+    const { event, object } = (await sealWebMaterial(scope, await read('recovery'), draft, amk)).item
+    rows.push({event:{...event,device_id:deviceId,server_sequence:++high},object})
+  }
+  const record = async (edited_symbols?: number) => {
+    const progress = workspaceProgress(await read('recovery'), device_id, null,
+      {total:3, document:true, edited_symbols}, crypto.randomUUID())
+    const {event,object} = await sealWorkspaceProgress(amk, progress)
+    rows.push({event:{...event,device_id,server_sequence:++high},object})
+  }
+  await write('Дом')
+  expect((await read('recovery')).recordedDocumentText).toBeUndefined()
+  await record()
+  await write('Том')
+  await write('Тон')
+  const restored = await read('recovery')
+  const id = restored.materials!.documents[0]!.id
+  expect(restored.recordedDocumentText?.get(id)).toBe('Дом')
+  expect((await read('recovery', undefined, crypto.randomUUID())).recordedDocumentText).toBeUndefined()
+  await record(2)
+  expect((await read('recovery')).recordedDocumentText).toBeUndefined()
+  await write('Сон', crypto.randomUUID())
+  await write('Сын')
+  expect((await read('recovery')).recordedDocumentText).toBeUndefined()
+})
+
 it('keeps verified notes available across an entirely deferred page without treating unavailable progress as zero', async () => {
   webHistory()
   const scope = { accountId:'local', canonicalUserId:base.header.account_id, deviceId:base.header.device_id }
@@ -239,7 +276,7 @@ it('restarts a pinned catalog read once on a moved snapshot or transport failure
   expect(JSON.stringify(log.mock.calls)).not.toContain('secret')
 })
 
-async function calendarHistory(total = 200, setup?: (genesis: AccountGameEvent, account: AccountGameBase) => void) {
+async function openCalendar(setup?: (genesis: AccountGameEvent, account: AccountGameBase) => void) {
   webHistory()
   const {account_id, device_id} = base.header
   const genesis = createGameProfile(account_id, device_id)
@@ -252,12 +289,13 @@ async function calendarHistory(total = 200, setup?: (genesis: AccountGameEvent, 
   }
   await push(genesis)
   const initial = await read('recovery')
-  async function write(current: typeof initial, total: number, day: string) {
-    const progress = workspaceProgress(current, device_id, null, {total}, crypto.randomUUID())
+  async function write(current: typeof initial, total: number, day: string, threshold?: number, edited_symbols?: number,
+    rewardsEnabled = true, stageId: string | null = null) {
+    const progress = workspaceProgress(current, device_id, stageId, {total, edited_symbols}, crypto.randomUUID())
     progress.entries[0]!.writing_day = day
     progress.header.updated_at = day + 'T12:30:00.000000Z'
     progress.entries[0]!.occurred_at = progress.header.updated_at
-    const batch = (await planWriting(current, progress))!
+    const batch = (await planWriting(current, progress, true, threshold, rewardsEnabled))!
     for (const value of [...batch.facts, ...batch.actions]) {
       const {event, object} = await ('action' in value ? sealAction(amk, value) : sealWorkspaceProgress(amk, value))
       rows.push({event: {...event, device_id, server_sequence: ++high}, object})
@@ -265,11 +303,176 @@ async function calendarHistory(total = 200, setup?: (genesis: AccountGameEvent, 
     for (const credit of batch.credits) await push(credit)
     return read('recovery')
   }
-  const writing = await write(initial, total, '2026-10-05')
-  return { writing, push, write, account_id, device_id }
+  return { initial, push, write, account_id, device_id }
 }
 
-it('authenticates v23 local and global rewards at the quoted pre-writing level and blocks repricing', async () => {
+async function calendarHistory(total = 200, setup?: (genesis: AccountGameEvent, account: AccountGameBase) => void) {
+  const history = await openCalendar(setup)
+  const writing = await history.write(history.initial, total, '2026-10-05')
+  return { ...history, writing }
+}
+
+it('proves parent activity and goal against two stage chains without inventing parent progress', async () => {
+  const metadata = structuredClone(base)
+  metadata.metadata!.deadline = '2026-10-14'
+  rows = [await item(metadata, 1)]
+  const { initial, write, device_id } = await openCalendar()
+  const ids = [crypto.randomUUID(), crypto.randomUUID()]
+  let view = initial
+  for (const stageId of ids) {
+    const batch = await sealWebStage(amk, device_id, view.planHead!.header, view.metadata, view.structure, {
+      stageId, projectId: view.projectId, cursor: high, create: true, eventId: crypto.randomUUID(),
+      orderEventId: crypto.randomUUID(), name: stageId, goal: 500, deadline: null, personalGoal: 10,
+      options: { work_method: 'manual', streak_enabled: true, auto_freeze: true }, updatedAt: base.header.updated_at,
+    })
+    for (const item of batch.items) rows.push({ ...item, event: { ...item.event, device_id, server_sequence: ++high } })
+    view = await read('recovery')
+  }
+  const day = '2026-10-05'
+  // A sibling cannot collect a separate local award by quoting its own plan.
+  const checkpoint = high
+  await expect(write({ ...view, metadata: { ...view.metadata, streak_enabled: false } },
+    40, day, 10, undefined, true, ids[0]!)).rejects.toThrow()
+  rows.splice(checkpoint)
+  high = checkpoint
+  const first = await write(view, 40, day, 60, undefined, true, ids[0]!)
+  expect(first.games![0]!.displayStreak?.history).toHaveLength(0)
+  const second = await write(first, 20, day, 60, undefined, true, ids[1]!)
+  expect(second.games).toHaveLength(1)
+  expect(second.games![0]!.event).toMatchObject({ version: 24, header: { stage_id: null, stage_event_ids: [] },
+    action: { progress_entity_id: 'stage:' + ids[1], fact: { new_total: '20.000000' } } })
+  expect(second.games![0]!.displayStreak?.history).toHaveLength(1)
+  const met = await write(second, 80, day, 60, undefined, true, ids[0]!)
+  expect(met.progress?.map(chain => chain.stage_id).sort()).toEqual([...ids].sort())
+  expect(met.notifications?.filter(row => row.reward && row.reward.kind !== 'writing').map(row => row.reward)).toEqual(expect.arrayContaining([
+    { kind: 'local_streak_started', coins: 50, experience: 0 },
+    { kind: 'global_streak_started', coins: 50, experience: 0 },
+    { kind: 'daily_goal', coins: 20, experience: 200 },
+  ]))
+  const ahead = await write(met, 120, day, 60, undefined, true, ids[1]!)
+  const next = await nextAutoFreeze(ahead, device_id, '2026-10-06')
+  expect(next?.action).toMatchObject({ kind: 'planned_day', targets: [{ stage_id: null }] })
+})
+
+it('replays signed activity and a later daily target independently without paying a second time', async () => {
+  const metadata = structuredClone(base)
+  metadata.metadata!.deadline = '2026-10-14'
+  metadata.metadata!.personal_goal = 0
+  rows = [await item(metadata, 1)]
+  const { writing, write } = await calendarHistory(100)
+  const day = '2026-10-06'
+  const notices = (value: typeof writing) => value.notifications?.filter(row => row.tag === 'game' && row.created_at?.startsWith(day)).map(row => row.reward)
+  expect(writing.notifications?.map(row => row.reward)).toContainEqual({ kind: 'daily_goal', coins: 20, experience: 200 })
+  const shortened = await write(writing, 95, day, 10)
+  expect(shortened.game!.state).toEqual(writing.game!.state)
+  expect(notices(shortened)).toEqual([])
+  const replaced = await write(shortened, 95, day, 10, 5)
+  expect(replaced.games![0]!.displayStreak?.history).toHaveLength(2)
+  expect(replaced.game!.state.global_streak.history).toHaveLength(2)
+  expect(replaced.game!.state.productive_actions).toBe(writing.game!.state.productive_actions)
+  expect(notices(replaced)).toEqual(expect.arrayContaining([
+    { kind: 'local_streak_continued', coins: 20, experience: 200 },
+    { kind: 'global_streak_continued', coins: 20, experience: 2000 },
+  ]))
+  const met = await write(replaced, 200, day, 10)
+  expect(notices(met)).toContainEqual({ kind: 'daily_goal', coins: 20, experience: 200 })
+  const repeated = await write(await write(met, 199, day, 10), 200, day, 10)
+  expect(notices(repeated)?.filter(row => row?.kind !== 'writing')).toHaveLength(3)
+  expect(repeated.game!.state.global_streak.history).toHaveLength(2)
+  expect((await read('recovery')).game!.state).toEqual(repeated.game!.state)
+})
+
+it('continues a no-plan project without consuming boosts or paying rewards when the game is off', async () => {
+  const metadata = structuredClone(base)
+  Object.assign(metadata.metadata!, { personal_goal: 0, infinite: true, goal: null })
+  rows = [await item(metadata, 1)]
+  const { writing, write } = await calendarHistory(100)
+  const day = '2026-10-06'
+  const edited = await write(writing, 90, day, 10, undefined, false)
+  expect(edited.games![0]!.displayStreak?.history).toEqual([{ day, frozen: false }])
+  expect(edited.game!.state).toEqual({ ...writing.game!.state,
+    global_streak: { ...writing.game!.state.global_streak, last_reward_day: day, maximum: 1, history: [{day, frozen:false}] } })
+  expect(edited.notifications?.filter(row => row.tag === 'game')).toEqual(writing.notifications?.filter(row => row.tag === 'game'))
+  const next = await write(edited, 91, day, 10)
+  expect(next.notifications?.filter(row => row.tag === 'game' && row.created_at?.startsWith(day)).map(row => row.reward?.kind)).toEqual(['writing'])
+  const restart = '2026-10-08'
+  const afterGap = await write(next, 91, restart, 10, 10, false)
+  expect(afterGap.games![0]!.displayStreak?.history).toEqual([{day: restart, frozen: false}])
+  expect(afterGap.game!.state).toEqual({ ...next.game!.state,
+    global_streak: { ...next.game!.state.global_streak, last_reward_day: restart, history: [{day: restart, frozen:false}] } })
+})
+
+it('drops deleted activity but retains the proof for paid streak and goal rewards', async () => {
+  const metadata = structuredClone(base)
+  metadata.metadata!.deadline = '2026-10-14'
+  rows = [await item(metadata, 1)]
+  const { writing, write, device_id } = await calendarHistory(100)
+  const day = '2026-10-06'
+  const removeLast = async (view: typeof writing) => {
+    const remove = view.progress![0]!.entries.at(-1)!.entry_id
+    const removal = workspaceProgress(view, device_id, null, {remove}, crypto.randomUUID())
+    const {event, object} = await sealWorkspaceProgress(amk, removal)
+    rows.push({event: {...event, device_id, server_sequence: ++high}, object})
+    return read('recovery')
+  }
+  const deleted = await removeLast(await write(writing, 100, day, 10, 9))
+  const partial = await write(deleted, 100, day, 10, 9)
+  expect(partial.games![0]!.displayStreak?.history).toHaveLength(1)
+  const earned = await write(partial, 100, day, 10, 1)
+  const repeated = await write(await removeLast(earned), 100, day, 10, 1)
+  expect(repeated.game!.state).toEqual(earned.game!.state)
+  const paid = await write(repeated, 200, day, 10)
+  const paidAgain = await write(await removeLast(paid), 200, day, 10)
+  const bonuses = (view: typeof writing) => view.notifications?.filter(row => row.tag === 'game'
+    && row.created_at?.startsWith(day) && row.reward?.kind !== 'writing').map(row => row.reward?.kind).sort()
+  expect(bonuses(paid)).toEqual(['daily_goal', 'global_streak_continued', 'local_streak_continued'])
+  expect(bonuses(paidAgain)).toEqual(bonuses(paid))
+  expect(paidAgain.game!.state.global_streak).toEqual(paid.game!.state.global_streak)
+})
+
+it('replays a longer local streak after another project has already extended the global streak today', async () => {
+  const day = '2026-10-06'
+  const { writing, write } = await calendarHistory(100, (_, account) => {
+    Object.assign(account.global_streak, {history: [{day, frozen: false}], maximum: 1, last_reward_day: day})
+  })
+  const expanded = await write(writing, 200, day)
+  expect(expanded.game!.state.global_streak.history).toEqual([{day: '2026-10-05', frozen: false}, {day, frozen: false}])
+  expect(expanded.game!.state.global_streak.last_reward_day).toBe(day)
+  expect(expanded.notifications?.filter(row => row.tag === 'game' && row.created_at?.startsWith(day))
+    .map(row => row.reward?.kind).sort()).toEqual(['local_streak_continued', 'writing'])
+  const repeated = await write(expanded, 201, day)
+  expect(repeated.game!.state.global_streak).toEqual(expanded.game!.state.global_streak)
+  expect(repeated.game!.head.revision).toBe(expanded.game!.head.revision + 1)
+})
+
+it('rejects a correctly priced v24 credit that does not prove its target or its activity', async () => {
+  const metadata = structuredClone(base)
+  metadata.metadata!.deadline = '2026-10-14'
+  rows = [await item(metadata, 1)]
+  const { writing, push, device_id } = await calendarHistory(100)
+  const progress = workspaceProgress(writing, device_id, null, {total: 110}, crypto.randomUUID())
+  const day = '2026-10-06'
+  progress.entries[0]!.writing_day = day
+  progress.entries[0]!.occurred_at = progress.header.updated_at = day + 'T12:30:00.000000Z'
+  const batch = (await planWriting(writing, progress, true, 11))!
+  const credit = batch.credits[0]!
+  if (credit.action.kind !== 'reward') throw Error('fixture')
+  expect(credit).toMatchObject({ version: 24, action: { goal_symbols: '0.000000', streak_days: 0 } })
+  for (const value of [...batch.facts, ...batch.actions]) {
+    const {event, object} = await ('action' in value ? sealAction(amk, value) : sealWorkspaceProgress(amk, value))
+    rows.push({event: {...event, device_id, server_sequence: ++high}, object})
+  }
+  for (const patch of [{goal_symbols: '100.000000'}, {streak_days: 2}]) {
+    await push({ ...credit, action: { ...credit.action, ...patch, reward: { coins: '21.000000', experience: '250.000000' } } })
+    await expect(read('recovery')).rejects.toThrow()
+    rows.pop()
+    high--
+  }
+  await push(credit)
+  expect((await read('recovery')).game!.state).toEqual(batch.state)
+})
+
+it.each([23, 24] as const)('authenticates v%i local and global rewards at the quoted pre-writing level and blocks repricing', async version => {
   const { writing, push, device_id } = await calendarHistory(100, (genesis, account) => {
     genesis.version = 16
     account.experience = '7000.000000'
@@ -290,9 +493,20 @@ it('authenticates v23 local and global rewards at the quoted pre-writing level a
   const batch = (await planWriting(writing, progress))!
   const credit = batch.credits[0]!, growth = batch.credits[1]!
   if (credit.action.kind !== 'reward' || growth.action.kind !== 'global_streak') throw Error('fixture')
-  expect(credit).toMatchObject({ version: 23, action: { streak_days: 2,
+  // This personal target has no deadline, so both versions have the same price.
+  // Recreate the historical wire shape to keep testing v23 replay and forgery checks.
+  if (version === 23) {
+    const source = batch.actions.at(-1)!
+    if (source.action.kind !== 'writing') throw Error('fixture')
+    source.version = 1
+    delete source.action.activity_threshold
+    delete source.action.rewards_enabled
+    delete credit.action.goal_symbols
+    credit.version = growth.version = 23
+  }
+  expect(credit).toMatchObject({ version, action: { streak_days: 2,
     reward: { coins: '40.000000', experience: '900.000000' } } })
-  expect(growth).toMatchObject({ version: 23, action: {
+  expect(growth).toMatchObject({ version, action: {
     reward: { coins: '30.000000', experience: '4000.000000' } } })
   for (const value of [...batch.facts, ...batch.actions]) {
     const {event, object} = await ('action' in value ? sealAction(amk, value) : sealWorkspaceProgress(amk, value))
@@ -324,6 +538,45 @@ it('authenticates v23 local and global rewards at the quoted pre-writing level a
   ]))
 })
 
+it('retains the confirmed project completion time after reopening and later metadata edits', async () => {
+  webHistory()
+  const session = new BrowserCloudAccountSession({ auth })
+  const signal = new AbortController().signal
+  const scope = { accountId: 'local', canonicalUserId: base.header.account_id, deviceId: base.header.device_id }
+  Object.assign(session, {
+    unlockedSync: () => ({ scope, signal, check: () => signal.throwIfAborted(),
+      lease: { use: (fn: (value: AccountMasterKey) => unknown) => fn(amk) },
+      request: (send: (token: string) => Promise<unknown>) => send('test') }),
+    readCloudProject: () => read('recovery'),
+    materialCapabilities: async () => ({ stage: true }),
+  })
+  vi.spyOn(encryptedSyncV3Api, 'pushWorkspace').mockImplementation(async (_, device, items) => {
+    const { event, object } = items[0]!
+    rows.push({ event: { ...event, device_id: device, server_sequence: ++high }, object: structuredClone(object) })
+    return { protocol_version: 3, encrypted_sync_version: 3, results: [], current_cursor: high }
+  })
+  const before = await read('recovery')
+  expect(before.completedAt).toBeUndefined()
+  const saved = await session.changeProjectStatus(before, 'завершен', signal)
+  const completion = rows[1]!.event.updated_at
+  expect(saved.completedAt).toBe(completion)
+  expect((await read('recovery')).completedAt).toBe(completion)
+  const later = { ...base, metadata: { ...saved.metadata, name: 'Updated' },
+    header: { ...saved.planHead!.header, revision: 3, generation: 3, updated_at: '2031-02-02T00:00:00.000000Z',
+      parent_event_ids: [saved.planHead!.header.event_id], event_id: crypto.randomUUID() } }
+  rows.push(await item(later, ++high))
+  const reopened = await read('recovery')
+  expect(reopened.metadata.name).toBe('Updated')
+  expect(reopened.completedAt).toBe(completion)
+})
+
+it('does not date a completed Desktop import from its publication timestamp', async () => {
+  const imported = structuredClone(base)
+  imported.metadata!.status = 'завершен'
+  rows = [await item(imported, 1)]
+  expect((await read()).completedAt).toBeUndefined()
+})
+
 it('applies v23 completion and the deadline streak together and advances finisher mastery just once', async () => {
   const metadata = structuredClone(base)
   metadata.metadata!.deadline = '2026-10-20'
@@ -348,6 +601,7 @@ it('applies v23 completion and the deadline streak together and advances finishe
   }
   await push(plan.credit)
   const after = await read('recovery')
+  expect(after.completedAt).toBe(metadata.header.updated_at)
   expect(after.game!.state).toEqual(plan.state)
   expect(after.game!.state.specialty?.mastery.finisher).toBe(6)
   expect(after.notifications?.map(row => row.reward)).toEqual(expect.arrayContaining([

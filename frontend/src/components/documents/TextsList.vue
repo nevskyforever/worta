@@ -25,9 +25,9 @@ const visibleDocuments = computed(() => {
     <p class="eyebrow">{{ t('Документы') }}</p>
     <h1 :id="cloud ? 'browser-cloud-account-title' : undefined">{{ t('Тексты') }}</h1>
     <label class="texts-search" for="texts-search">
-      <span class="visually-hidden">{{ t('Поиск по проектам и источникам') }}</span>
+      <span class="visually-hidden">{{ t('Поиск по проектам и этапам') }}</span>
       <IonIcon :icon="searchOutline" aria-hidden="true" />
-      <input id="texts-search" v-model="search" autocomplete="off" :placeholder="t('Поиск по проектам и источникам')" type="search" />
+      <input id="texts-search" v-model="search" autocomplete="off" :placeholder="t('Поиск по проектам и этапам')" type="search" />
       <button v-if="search" :aria-label="t('Очистить поиск')" class="clear-search" type="button" @click="search = ''">
         <IonIcon :icon="closeCircleOutline" aria-hidden="true" />
       </button>
@@ -36,7 +36,7 @@ const visibleDocuments = computed(() => {
     <div v-else-if="error" role="alert">{{ error }}
       <button class="nf-button" type="button" @click="$emit('retry')">{{ t('Повторить') }}</button>
     </div>
-    <p v-if="!items.length && !loading && !error">{{ t('Здесь появятся тексты проектов и источников после первого открытия редактора.') }}</p>
+    <p v-if="!items.length && !loading && !error">{{ t('Здесь появятся тексты проектов и этапов после первого открытия редактора.') }}</p>
     <StatePanel v-else-if="items.length && !visibleDocuments.length" :icon="searchOutline" :title="t('Ничего не найдено')">
       <button class="nf-button nf-button--secondary" type="button" @click="search = ''">{{ t('Очистить поиск') }}</button>
     </StatePanel>

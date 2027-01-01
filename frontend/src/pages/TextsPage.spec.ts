@@ -97,6 +97,7 @@ describe('TextsPage', () => {
     const wrapper = mountPage()
     await flushPromises()
     const search = wrapper.get('input[type="search"]')
+    expect(search.attributes('placeholder')).toBe('Поиск по проектам и этапам')
 
     await search.setValue('роман')
 

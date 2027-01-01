@@ -24,6 +24,8 @@ import {
   trashOutline,
 } from 'ionicons/icons'
 
+import { activityThreshold, displayedStreak } from '@/core/progress/streakPreferences'
+import type { SettingsValues } from '@/types/content'
 import ProgressWorkspace from '@/components/projects/ProgressWorkspace.vue'
 import ProjectEditDialog from '@/components/projects/ProjectEditDialog.vue'
 import ProgressShareMenu from '@/components/projects/ProgressShareMenu.vue'
@@ -90,17 +92,11 @@ const streaksEnabled = ref(false)
 const gameModeEnabled = ref(false)
 const stageSort = ref<StageSort>('manual')
 let stageSortSaveChain: Promise<void> = Promise.resolve()
-const displayedStreakEntity = computed<Project | null>(() => {
-  if (!streaksEnabled.value || !store.currentProject) return null
-  if (isStageDetail.value && project.value.deadline === null) {
-    return detailEntity.value.deadline !== null && detailEntity.value.streak_enabled
-      ? detailEntity.value
-      : null
-  }
-  return project.value.deadline !== null && project.value.streak_enabled
-    ? project.value
-    : null
-})
+const streakSettings = ref<SettingsValues>()
+const threshold = computed(() => streaksEnabled.value && project.value
+  ? activityThreshold(streakSettings.value, project.value.planning_date) : undefined)
+const displayedStreakEntity = computed(() => streaksEnabled.value && store.currentProject
+  ? displayedStreak(project.value, openedStage.value, threshold.value) : null)
 const displayedStreakScope = computed<'project' | 'stage'>(() =>
   displayedStreakEntity.value === openedStage.value ? 'stage' : 'project',
 )
@@ -233,6 +229,7 @@ async function loadStreakSummaries(): Promise<void> {
   try {
     const settings = await settingsApi.get()
     streaksEnabled.value = enabledSetting(settings.values.global_streak)
+    streakSettings.value = settings.values
     gameModeEnabled.value = enabledSetting(settings.values.game_mode)
     const savedStageSort = settings.values.frontend_stage_sort
     if (
@@ -338,8 +335,8 @@ async function openTextEditor(): Promise<void> {
   })
 }
 
-function announceSuccess(message: string, area: 'global' | 'progress' = 'global'): void {
-  feedbackArea.value = area
+function announceSuccess(message: string): void {
+  feedbackArea.value = 'global'
   actionSuccess.value = message
   notifications.success(message)
 }
@@ -371,7 +368,6 @@ async function refreshGameHistory(): Promise<void> {
 function applyProgressFeedback(
   progress: ProgressResult | null | undefined,
   stageId?: string | null,
-  area?: 'global' | 'progress',
 ): void {
   if (!progress) return
   const entity = stageId
@@ -390,10 +386,6 @@ function applyProgressFeedback(
   const message = progress.warning
     ? `${feedback.message}. ${progress.warning}`
     : feedback.message
-  if (area) {
-    feedbackArea.value = area
-    actionSuccess.value = message
-  }
   notifications.show(message, progress.warning ? 'warning' : feedback.kind)
 }
 
@@ -576,9 +568,11 @@ async function runStageSync(stageId: string): Promise<void> {
 }
 
 async function recordProgress(payload: ProgressCreate): Promise<void> {
+  feedbackArea.value = 'progress'
+  actionSuccess.value = null
   const result = await store.recordProgress(project.value.id, payload)
   if (!result) return
-  applyProgressFeedback(result, payload.stage_id, 'progress')
+  applyProgressFeedback(result, payload.stage_id)
   applyGameFeedback(result.game)
   await loadStreakSummaries()
   refreshStatistics()
@@ -595,22 +589,24 @@ async function deleteProgress(entryId: string, stageId?: string): Promise<void> 
     try {
       await cloud.removeSyncedProgress(project.value.id, stageId ?? null, entryId, [...entity.progress_heads])
       if (!await store.refreshCurrent(project.value.id)) return
-      announceSuccess(t('Запись прогресса удалена, итог пересчитан.'), 'progress')
-      refreshStatistics()
     } catch (error) {
       store.detailActionError = apiErrorMessage(error)
+      return
     } finally {
       progressDeleteRunning.value = false
     }
-    return
+  } else {
+    const updated = await store.deleteProgress(project.value.id, entryId, stageId)
+    if (!updated) return
   }
-  const updated = await store.deleteProgress(project.value.id, entryId, stageId)
-  if (!updated) return
-  announceSuccess(t('Запись прогресса удалена, итог пересчитан.'), 'progress')
+  notifications.success(t('Запись прогресса удалена, итог пересчитан.'))
   refreshStatistics()
 }
 
 watch([projectId, routeStageId], () => { void loadProject() }, { immediate: true })
+watch(selectedEntityId, () => {
+  if (feedbackArea.value === 'progress') store.detailActionError = null
+})
 watch(statisticsEntityId, () => {
   actionSuccess.value = null
   refreshStatistics()
@@ -687,7 +683,7 @@ onBeforeUnmount(() => {
 
         <article v-else-if="store.currentProject" class="project-detail">
           <ProjectOverview :project="project" :detail-entity="detailEntity" :is-shared-project="isSharedProject"
-            :displayed-streak-entity="displayedStreakEntity" :displayed-streak-scope="displayedStreakScope">
+            :activity-threshold="threshold" :displayed-streak-entity="displayedStreakEntity" :displayed-streak-scope="displayedStreakScope">
             <nav class="project-actions" :aria-label="t('Действия проекта')">
               <button
                 v-if="detailEntity.status !== 'завершен' && selectedSyncEntity.work_method !== 'app'"
@@ -785,6 +781,7 @@ onBeforeUnmount(() => {
             :busy="store.detailBusy || progressDeleteRunning"
             :sharing="sharingProgress"
             :streaks-enabled="streaksEnabled"
+            :activity-threshold="threshold"
             :stage-sort="stageSort"
             @add="openStageCreate"
             @edit="openStageEdit"
@@ -797,19 +794,6 @@ onBeforeUnmount(() => {
             @sync="synchronizeStage"
             @sort="saveStageSort"
           />
-            <ProgressWorkspace
-            v-model="selectedEntityId"
-            :project="project"
-            :busy="store.detailBusy"
-            :submitting="store.detailOperation === 'record-progress'"
-            :syncs="syncSummaries"
-            :text-symbols="textSymbols"
-            :error="feedbackArea === 'progress' ? store.detailActionError : null"
-            :success="feedbackArea === 'progress' ? actionSuccess : null"
-            :fixed-stage-id="isStageDetail ? detailEntity.id : null"
-            @record="recordProgress"
-            @remove="deleteProgress"
-          />
           <StatisticsWorkspace
             v-model:entity-id="statisticsEntityId"
             :statistics="store.statistics"
@@ -818,7 +802,21 @@ onBeforeUnmount(() => {
             :error="store.statisticsError"
             :fixed-stage-id="isStageDetail ? detailEntity.id : null"
             @retry="refreshStatistics"
-          />
+          >
+            <ProgressWorkspace
+              v-model="selectedEntityId"
+              :activity-threshold="threshold"
+              :project="project"
+              :busy="store.detailBusy || progressDeleteRunning"
+              :submitting="store.detailOperation === 'record-progress'"
+              :syncs="syncSummaries"
+              :text-symbols="textSymbols"
+              :error="feedbackArea === 'progress' ? store.detailActionError : null"
+              :fixed-stage-id="isStageDetail ? detailEntity.id : null"
+              @record="recordProgress"
+              @remove="deleteProgress"
+            />
+          </StatisticsWorkspace>
         </article>
       </div>
     </IonContent>

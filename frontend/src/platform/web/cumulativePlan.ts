@@ -2,7 +2,15 @@ import { progressMicros, type ProgressFact } from '@/cloud/progressCodec'
 import { UNIT_FACTORS } from '@/core/projects/units'
 import type { StreakPlan } from './streakGrowth'
 
-export type PlanWrite = { settings: StreakPlan; fact: ProgressFact; previous: bigint }
+export type PlanWrite = {
+  settings: StreakPlan
+  fact: ProgressFact
+  previous: bigint
+  // An absent threshold preserves v1/v23 replay. Null is v24 goal mode.
+  activityThreshold?: number | null
+  activity?: bigint
+  rewardsEnabled?: boolean
+}
 const days = (day: string) => Date.parse(day + 'T00:00:00Z') / 86400000
 const active = (p: StreakPlan) => !p.infinite && ['активен', 'active'].includes(p.status)
 export const samePlan = (a: StreakPlan, b: StreakPlan) => active(a) && active(b)

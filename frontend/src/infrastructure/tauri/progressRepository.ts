@@ -16,6 +16,7 @@ export class TauriProgressRepository implements ProgressRepository {
       projectId: input.projectId,
       ...(input.stageId ? { stageId: input.stageId } : {}),
       newTotal: input.newTotal,
+      ...(input.editedSymbols === undefined ? {} : { editedSymbols: input.editedSymbols }),
       ...(input.expectedHeads===undefined?{}:{expectedHeads:input.expectedHeads}),
     } })).then(afterProgressWrite)
   }

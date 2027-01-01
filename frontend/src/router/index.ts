@@ -33,7 +33,7 @@ const router = createRouter({
       name: 'stage-detail',
       component: () => import('@/pages/ProjectDetailPage.vue'),
       props: true,
-      meta: { title: 'Источники' },
+      meta: { title: 'Этап' },
     },
     {
       path: '/projects/:projectId/notes',

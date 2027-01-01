@@ -6,6 +6,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { getProjectReadRepository } from '@/infrastructure/projects/projectReadRepository'
 import { TauriProgressRepository } from '@/infrastructure/tauri/progressRepository'
 import { settingsApi } from './settings'
+import { symbolMicros, writingActivity } from '@/core/statistics/writingActivity'
 import type { ProjectMetadataPatch } from '@/core/repositories/projectMetadata'
 import type {
   ProgressCreate,
@@ -96,23 +97,16 @@ function symbolsToUnit(symbols: number, unit: Project['unit']): number {
   return unit === 'symbols' ? value : unit === 'author_list' ? Math.round(value * 10) / 10 : Math.ceil(value)
 }
 
-async function nativeTodaySummary(projects: Project[]): Promise<TodaySummary> {
-  const date = await invoke<string>('get_current_writing_day')
-  const summaries = projects.flatMap((project) => {
-    const entries = project.stages.length ? project.stages.flatMap(stage=>stage.progress_entries) : project.progress_entries
-    const symbols = entries
-      .filter((entry) => (entry.writing_day ?? entry.created_at.slice(0,10)) === date)
-      .reduce((total, entry) => total + entry.added_symbols, 0)
-    return symbols > 0 ? [{
-      id: project.id, name: project.name, symbols,
-      unit: project.unit, value: symbolsToUnit(symbols, project.unit),
-    }] : []
+async function nativeTodaySummary(projects: Project[], startTime?: string): Promise<TodaySummary> {
+  const date = await projectsApi.currentWritingDay()
+  const activity = writingActivity(projects, date, entry => symbolMicros(entry.added_symbols), startTime)
+  const today = activity.at(-1)!
+  const units = new Map(projects.map(project => [project.id, project.unit]))
+  const summaries = today.projects.filter(row => row.symbols > 0).map(({id, name, symbols}) => {
+    const unit = units.get(id)!
+    return {id, name, symbols, unit, value: symbolsToUnit(symbols, unit)}
   })
-  return {
-    date,
-    symbols: summaries.reduce((total, project) => total + project.symbols, 0),
-    projects: summaries,
-  }
+  return { date, symbols: today.symbols, projects: summaries, activity }
 }
 
 export const projectsApi = {
@@ -166,9 +160,14 @@ export const projectsApi = {
     return apiRequest<Project>(projectPath(projectId), { signal })
   },
 
-  today(signal?: AbortSignal): Promise<TodaySummary> {
+  currentWritingDay(): Promise<string> {
+    if (desktopRuntime()) return invoke<string>('get_current_writing_day')
+    return projectsApi.today().then(summary => summary.date)
+  },
+
+  today(signal?: AbortSignal, startTime?: string): Promise<TodaySummary> {
     if (desktopRuntime()) {
-      return getProjectReadRepository().listProjects({}, signal).then(nativeTodaySummary)
+      return getProjectReadRepository().listProjects({}, signal).then(rows => nativeTodaySummary(rows, startTime))
     }
     return apiRequest<TodaySummary>('/api/projects/today', { signal })
   },
@@ -269,7 +268,7 @@ export const projectsApi = {
   recordProgress(projectId: string, payload: ProgressCreate): Promise<ProgressResult> {
     if (desktopRuntime()) {
       return new TauriProgressRepository().add({ kind: 'manual', projectId, stageId: payload.stage_id,
-        newTotal: payload.new_total, expectedHeads: payload.expected_heads })
+        newTotal: payload.new_total, ...(payload.edited_symbols !== undefined ? { editedSymbols: payload.edited_symbols } : {}), expectedHeads: payload.expected_heads })
     }
     return apiRequest<ProgressResult>(`${projectPath(projectId)}/progress`, {
       method: 'POST',

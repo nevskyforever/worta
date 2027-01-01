@@ -13,6 +13,8 @@ pub struct Fact {
     pub entry_id: String,
     pub new_total: String,
     pub delta: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edited_symbols: Option<u64>,
     pub unit: String,
     pub occurred_at: Option<String>,
     pub writing_time: Option<String>,
@@ -125,11 +127,20 @@ fn writing_time(s: &str) -> bool {
         && metadata::timestamp(&format!("{seconds}.{:0<6}Z", fraction))
 }
 pub fn validate_fact(f: &Fact) -> Result<()> {
-    if !id(&f.entry_id) || !day(&f.writing_day) {
+    if !id(&f.entry_id)
+        || !day(&f.writing_day)
+        || f.edited_symbols
+            .is_some_and(|n| !(1..=1_000_000_000).contains(&n))
+    {
         return bad();
     }
     symbols(f)?;
-    delta_symbols(f)?;
+    let delta = delta_symbols(f)?;
+    if f.edited_symbols
+        .is_some_and(|n| i128::from(n) * 1_000_000 < delta.abs())
+    {
+        return bad();
+    }
     match (&f.occurred_at, &f.writing_time) {
         (Some(t), None) if metadata::timestamp(t) => {}
         (None, Some(t)) if writing_time(t) && t[..10] == f.writing_day => {}

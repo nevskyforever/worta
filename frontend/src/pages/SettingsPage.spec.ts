@@ -147,6 +147,61 @@ describe('SettingsPage', () => {
     wrapper.unmount()
   })
 
+  it('schedules a threshold in standalone Desktop without requiring an account', async () => {
+    vi.mocked(currentPlatform).mockReturnValue('tauri')
+    vi.stubEnv('VITE_DESKTOP_CLOUD', '0')
+    const local: SettingsResponse = {
+      ...desktopSettings, values:{...desktopSettings.values,global_streak:true,start_day_time:'04:00:00'},
+      editable_keys:[...desktopSettings.editable_keys,'streak_mode','streak_min_symbols'],
+    }
+    vi.mocked(settingsApi.get).mockResolvedValue(local)
+    vi.mocked(settingsApi.update).mockResolvedValue({
+      ...local, values: {...local.values,streak_mode:'activity',streak_min_symbols:25,
+        streak_writing_day:'2026-12-31',streak_change_day:'2026-12-31',streak_previous_threshold:0},
+    })
+    const wrapper = mount(SettingsPage, { global: {
+      plugins:[createPinia()], stubs:{
+        IonContent:{template:'<div><slot /></div>'}, IonPage:{template:'<div><slot /></div>'},
+        IonIcon:true,IonSpinner:true,
+      },
+    } })
+    await flushPromises()
+    expect(wrapper.get<HTMLSelectElement>('#settings-streak-mode').element.value).toBe('goal')
+    expect(wrapper.find('#settings-streak-min').exists()).toBe(false)
+    await wrapper.get('#settings-streak-mode').setValue('activity')
+    expect(wrapper.get<HTMLInputElement>('#settings-streak-min').element.value).toBe('1')
+    await wrapper.get('#settings-streak-min').setValue('25')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(settingsApi.update).toHaveBeenCalledWith({streak_mode:'activity',streak_min_symbols:25})
+    expect(wrapper.get('#streak-mode-hint').text()).toMatch(/2027.*04:00/)
+    wrapper.unmount()
+  })
+
+  it('rejects invalid counts and schedules the Web change for the next writing day', async () => {
+    const {wrapper,session} = mountCloudSettings()
+    await flushPromises()
+    await wrapper.get('#settings-global-streak').setValue(true)
+    expect(wrapper.get<HTMLSelectElement>('#settings-streak-mode').element.value).toBe('goal')
+    await wrapper.get('#settings-streak-mode').setValue('activity')
+    await wrapper.get('#settings-streak-min').setValue('0')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Укажите целое число символов')
+    expect(session.savePreferences).not.toHaveBeenCalled()
+    session.savePreferences.mockImplementationOnce(async (prior,patch) => ({revision:2,values:{...prior.values,...patch}}))
+    await wrapper.get('#settings-streak-min').setValue('55')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(session.savePreferences.mock.calls[0]?.[1]).toEqual({
+      global_streak:true, streak_mode:'activity', streak_min_symbols:55,
+      streak_change_day:expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), streak_previous_threshold:0,
+    })
+    expect(wrapper.get('#streak-mode-hint').text()).toContain('Новое условие начнёт действовать')
+    expect(settingsApi.update).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('keeps unsaved desktop changes separate from incoming account settings', async () => {
     vi.mocked(settingsApi.get).mockResolvedValue(desktopSettings)
     const wrapper = mount(SettingsPage, {

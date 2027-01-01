@@ -1,3 +1,4 @@
+import { streakPreferenceKeys } from '@/core/progress/streakPreferences'
 import { ApiError } from '@/api/client'
 import { encryptedSyncV3Api } from '@/api/encryptedSyncV3'
 import type { AuthoritativeKeyContextLease } from '@/auth/keyContext'
@@ -27,11 +28,19 @@ export async function writePreferences(op: PreferenceContext, prior:PreferenceSn
   // "Все" clears the filter. Keep the envelope readable by clients that
   // only recognise the four real inventory category keys.
   if (patch.inventory_filter === 'Все') delete next.values.inventory_filter
+  const activity = streakPreferenceKeys.some(key => next.values[key] !== undefined)
+  if (activity) {
+    const gate = await op.request(token => encryptedSyncV3Api.gameReaderGate(token, 24))
+    op.check()
+    if (!gate.ready) throw new ApiError(409, 'game_readers_not_ready', '')
+  }
   const envelope = await op.lease.use(amk => sealPreferences(amk,op.scope.canonicalUserId,next))
   try {
     let uncertain: ApiError | undefined
     try {
-      await op.request(token => encryptedSyncV3Api.savePreferences(token,next.revision,envelope,op.signal))
+      await op.request(token => activity
+        ? encryptedSyncV3Api.savePreferences(token, next.revision, envelope, op.signal, 24)
+        : encryptedSyncV3Api.savePreferences(token, next.revision, envelope, op.signal))
     } catch (error) {
       op.check()
       // Only a rejected PUT permits a new attempt. Never retry a failed echo

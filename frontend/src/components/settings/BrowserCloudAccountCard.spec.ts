@@ -1,3 +1,4 @@
+import { todayIsoDate } from '@/utils/projectPlanning'
 import { ApiError } from '@/api/client'
 import { manuscriptNamesKey } from '@/components/game/room/library'
 import { defineComponent, h, inject } from 'vue'
@@ -602,6 +603,62 @@ it('keeps one manual Web progress notice until the existing server read finishes
     expect(notifications.notifications).toMatchObject([{ kind: 'warning', syncPhase: 'finished' }])
     expect(journal.mock.calls.map(call => call[2])).toEqual(['failed', 'succeeded', 'failed'])
   } finally { wrapper.unmount() }
+})
+
+it.each(['project', 'texts'] as const)('finds a Web %s row by its stage name', async section => {
+  const pinia = createPinia()
+  useLocaleStore(pinia).language = 'ru'
+  fixture.status = 'unlocked'
+  const session = Object.assign(new BrowserCloudAccountSession(), {
+    cloudSyncMode: async () => 3, projectPauses: async () => [],
+    readCloudProject: async (projectId:string) => ({
+      projectId, metadata:{ name:'Роман', status:'активен', unit:'symbols', goal:1000, infinite:false },
+      structure:{stages:[{header:{entity_id:'s'},stage:{name:'Морской пролог',work_method:'app'}}]},
+      documentIndex:[{id:'d',stage_id:'s',updated_at:null}],
+    }),
+  })
+  const wrapper = mount(BrowserCloudAccountCard, {
+    props: { session, workspacePage: true, section }, global: { plugins: [pinia] },
+  })
+  try {
+    await flushPromises()
+    const search = wrapper.get(section === 'project' ? '#project-search' : '#texts-search')
+    const item = section === 'project' ? '.project-card' : '.document-link'
+    expect(search.attributes('placeholder')).toBe('Поиск по проектам и этапам')
+    await search.setValue('  ПРОЛ  ')
+    expect(wrapper.get(item).text()).toContain('Роман')
+    await search.setValue('несуществующий')
+    expect(wrapper.find(item).exists()).toBe(false)
+    await search.setValue('ром')
+    expect(wrapper.get(item).text()).toContain('Роман')
+  } finally { wrapper.unmount() }
+})
+
+it('opens the same activity chart for the full Web catalog, including edits with zero growth', async () => {
+  const pinia = createPinia()
+  useLocaleStore(pinia).language = 'ru'
+  fixture.status = 'unlocked'
+  const session = Object.assign(new BrowserCloudAccountSession(), {
+    cloudSyncMode: async () => 3, projectPauses: async () => [],
+    readCloudProject: async (projectId: string) => ({
+      projectId, metadata: { name: 'Роман', status: 'активен', unit: 'symbols', goal: 1000, infinite: false },
+      structure: { stages: [{ header: { entity_id: 's' }, stage: { name: 'Эпилог', work_method: 'app' } }] },
+      progress: [{ project_id: projectId, stage_id: 's', entries: [
+        {writing_day: todayIsoDate(), delta: '0.000000', edited_symbols: 32, new_total: '10.000000'},
+      ] }],
+    }),
+  })
+  const view = mount(BrowserCloudAccountCard, {
+    props: { session, workspacePage: true, section: 'project' }, global: { plugins: [pinia] },
+  })
+  try {
+    await flushPromises()
+    expect(view.get('.workspace-summary--today').text()).toContain('0 символов')
+    await view.get('.workspace-summary--today').trigger('click')
+    expect(view.get('dialog .stages').text()).toContain('Эпилог')
+    expect(view.get('dialog .day-detail').text()).toContain('32 символа')
+    expect(view.get('dialog polyline').attributes('points')!.split(' ')).toHaveLength(7)
+  } finally { view.unmount() }
 })
 
 it('starts with compact phone cards and remembers large covers without resetting search', async () => {

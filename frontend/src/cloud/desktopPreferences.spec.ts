@@ -86,6 +86,32 @@ async function setupPreferences() {
   return {op,key,get,put,commit,local,read:()=>openPreferences(key,scope.canonicalUserId,stored.revision,stored.object)}
 }
 
+it('gates the complete streak schedule and verifies its encrypted round trip', async () => {
+  const {op,local,put,read} = await setupPreferences()
+  const rule = {streak_mode:'activity', streak_min_symbols:80, streak_change_day:'2027-01-01', streak_previous_threshold:0}
+  Object.assign(local, rule)
+  const gate = vi.spyOn(encryptedSyncV3Api,'gameReaderGate').mockResolvedValue({ready:false,missing_devices:1})
+  await expect(syncDesktopPreferences(op)).rejects.toMatchObject({code:'game_readers_not_ready'})
+  expect(put).not.toHaveBeenCalled()
+  gate.mockResolvedValue({ready:true,missing_devices:0})
+  expect(await syncDesktopPreferences(op)).toBe(true)
+  expect(gate).toHaveBeenCalledWith('test',24)
+  expect(put.mock.calls[0]?.[4]).toBe(24)
+  expect((await read()).values).toMatchObject(rule)
+  expect(await syncDesktopPreferences(op)).toBe(false)
+  expect(put).toHaveBeenCalledOnce()
+})
+
+it('merges a concurrent mode and threshold change as one schedule', () => {
+  const values = {streak_mode:'activity', streak_min_symbols:80, streak_change_day:'2027-01-01', streak_previous_threshold:0} as const
+  const local = {...values, streak_min_symbols:10, streak_change_day:'2027-01-02', streak_previous_threshold:80}
+  const remote = {revision:2, values:{...values, streak_mode:'goal', streak_change_day:'2027-01-03', streak_previous_threshold:80}} as const
+  expect(mergePreferences({revision:1,values}, local, remote)).toEqual({})
+  const patch = mergePreferences({revision:1,values}, local, remote, 'local')
+  expect({...remote.values,...patch}).toEqual(local)
+  expect(sharedValues({...local,streak_previous_threshold:-1})).toEqual({})
+})
+
 it.each(['desktop','web'])('clears the category from %s without extending the shared schema or restoring the old filter', async source=>{
   const {op,local,put,read}=await setupPreferences()
   local.inventory_filter='Предметы'

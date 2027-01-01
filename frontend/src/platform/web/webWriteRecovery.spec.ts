@@ -5,7 +5,7 @@ import { encryptedSyncV3Api } from '@/api/encryptedSyncV3'
 import projects from '@/cloud/__fixtures__/projectMetadataV2.json'
 import type { ProjectMetadataEvent } from '@/cloud/projectMetadataCodec'
 import type { ProgressEvent } from '@/cloud/progressCodec'
-import type { AccountGameBase, AccountGameEvent } from '@/cloud/gameCodec'
+import type { AccountGameBase, AccountGameEvent, ProjectGameEvent } from '@/cloud/gameCodec'
 import { transitionGame } from '@/cloud/gameProjectTransition'
 import { openCatalogEvent } from '@/cloud/accountCatalogCodec'
 import { readCatalog, sealCatalogEdit } from './webCatalog'
@@ -100,6 +100,55 @@ it('re-pins a folder edit over an unrelated metadata update only with unchanged 
   expect(JSON.stringify(log.mock.calls)).not.toMatch(/Renamed|Drafts/)
 })
 
+it('starts tracking only by explicit request with a verified empty profile while rewards remain off', async () => {
+  const { session, key, signal, baseline, current, accountId } = await setup()
+  const values = { game_mode: false, global_streak: true, streak_mode: 'activity' }
+  Object.assign(session, { preferences: async () => ({values}) })
+  Object.assign(baseline, { game: undefined })
+  Object.assign(current, { game: undefined })
+  const push = vi.spyOn(encryptedSyncV3Api, 'tradeGame').mockImplementation(async (_, __, item, cursor, _epoch, parent) => {
+    expect(parent).toBeNull()
+    const {event, object} = item
+    const genesis = await openBrowserCanonicalObject(key, { accountId, projectId: null, entityType: 'account_game',
+      entityId: event.entity_id, eventId: event.event_id }, object) as AccountGameEvent
+    expect(genesis.action.kind).toBe('genesis')
+    Object.assign(current, { cursor: cursor + 1, game: { head: genesis.header, state: transitionGame(genesis) } })
+    throw new ApiError(503, 'unavailable', '')
+  })
+  await expect(session.tradeGame(current.projectId, baseline.cursor, 0, 'start', signal)).rejects.toMatchObject({code: 'server_changed'})
+  expect(push).not.toHaveBeenCalled()
+  const confirmed = await session.startStreakTracking(baseline, signal)
+  expect(encryptedSyncV3Api.gameReaderGate).toHaveBeenCalledWith('test', 24)
+  expect(confirmed.game?.state).toMatchObject({coins: '0.000000', experience: '0.000000',
+    productive_actions: 0, global_streak: {history: [], last_reward_day: null}})
+  expect(values.game_mode).toBe(false)
+  await expect(session.startStreakTracking(baseline, signal)).rejects.toMatchObject({code: 'server_changed'})
+  await expect(session.startStreakTracking(current, signal)).rejects.toMatchObject({code: 'server_changed'})
+  expect(push).toHaveBeenCalledOnce()
+})
+
+it('never creates a streak profile from hidden, imported, unsupported or opted out histories', async () => {
+  const { session, signal, current } = await setup()
+  const values = { game_mode: false, global_streak: true, streak_mode: 'activity' }
+  Object.assign(session, { preferences: async () => ({values}) })
+  const push = vi.spyOn(encryptedSyncV3Api, 'tradeGame')
+  Object.assign(current, {game: undefined, nativeBootstrap: true})
+  const start = () => session.startStreakTracking(current, signal)
+  await expect(start()).rejects.toMatchObject({code: 'server_changed'})
+  Object.assign(current, {nativeBootstrap: undefined, blockedGroups: ['activity']})
+  await expect(start()).rejects.toMatchObject({code: 'sync_group_unsupported'})
+  Object.assign(current, {blockedGroups: []})
+  values.global_streak = false
+  await expect(start()).rejects.toMatchObject({code: 'server_changed'})
+  values.global_streak = true
+  values.streak_mode = 'goal'
+  await expect(start()).rejects.toMatchObject({code: 'server_changed'})
+  values.streak_mode = 'activity'
+  vi.spyOn(session, 'gameActionWriteReady').mockResolvedValue(false)
+  await expect(start()).rejects.toMatchObject({code: 'unsupported_history'})
+  expect(push).not.toHaveBeenCalled()
+})
+
 it('retries a refused game purchase against the exact same balance only and authenticates a lost reply', async () => {
   const { session, key, signal, baseline, current, projectId, log, accountId } = await setup()
   const ids: string[] = []
@@ -138,6 +187,49 @@ it('rejects a purchase after a real account change, reporting the unresolved con
   expect(push).toHaveBeenCalledTimes(1)
   expect(JSON.stringify(log.mock.calls)).toContain('sync_unresolved_conflict')
   expect(JSON.stringify(log.mock.calls)).not.toMatch(/secret|100001/)
+})
+
+it.each([false, true])('pins v24 for a manual same-length edit with game off and account history %s', async hasProfile => {
+  const { session, key, signal, current, projectId, accountId } = await setup()
+  const initial = current.game!.state
+  if (!hasProfile) Object.assign(current, {game: undefined})
+  Object.assign(current.metadata, {deadline: null, personal_goal: 0, streak_enabled: true})
+  const values = { game_mode: false, global_streak: true, streak_mode: 'activity', streak_min_symbols: 5 }
+  Object.assign(session, {preferences: async () => ({values})})
+  const progress = vi.spyOn(encryptedSyncV3Api, 'pushWorkspace').mockImplementation(async (_, __, items, pin) => {
+    expect(pin.activityProgress).toBe(true)
+    const {event, object} = items[0]!
+    const head = await openBrowserCanonicalObject(key, {accountId, projectId, entityType: 'progress',
+      entityId: event.entity_id, eventId: event.event_id}, object)
+    Object.assign(current, {cursor: pin.cursor + 1, progressHeads: [head]})
+    throw new ApiError(503, 'unavailable', '')
+  })
+  const batch = vi.spyOn(encryptedSyncV3Api, 'pushReward').mockImplementation(async (_, __, facts, actions, credits,
+    cursor, _epoch, _parent, _game, _signal, _completion, version) => {
+    expect(version).toBe(24)
+    const fact = facts.at(-1)!, action = actions.at(-1)!
+    const head = await openBrowserCanonicalObject(key, {accountId, projectId, entityType: 'progress',
+      entityId: fact.event.entity_id, eventId: fact.event.event_id}, fact.object)
+    const source = await openBrowserCanonicalObject(key, {accountId, projectId, entityType: 'project_game',
+      entityId: action.event.entity_id, eventId: action.event.event_id}, action.object) as ProjectGameEvent
+    expect(source).toMatchObject({ version: 24, action: {activity_threshold: 5, rewards_enabled: false} })
+    for (const {event, object} of credits) {
+      const credit = await openBrowserCanonicalObject(key, {accountId, projectId: null, entityType: 'account_game',
+        entityId: event.entity_id, eventId: event.event_id}, object) as AccountGameEvent
+      Object.assign(current, {game: {head: credit.header, state: transitionGame(credit, current.game!.state, source)}})
+    }
+    Object.assign(current, {cursor: cursor + facts.length + actions.length + credits.length, progressHeads: [head]})
+    throw new ApiError(503, 'unavailable', '')
+  })
+  const verified = await session.saveWebProgress(projectId, null, current.cursor, null, {total: 0, edited_symbols: 5}, signal, current)
+  expect(verified.progressHeads?.[0]?.entries[0]).toMatchObject({delta: '0.000000', edited_symbols: 5})
+  expect(encryptedSyncV3Api.gameReaderGate).toHaveBeenCalledWith('test', 24)
+  expect(batch).toHaveBeenCalledTimes(hasProfile ? 1 : 0)
+  expect(progress).toHaveBeenCalledTimes(hasProfile ? 0 : 1)
+  if (hasProfile) {
+    expect(verified.game!.state.global_streak.history).toHaveLength(1)
+    expect(verified.game!.state).toEqual({ ...initial, global_streak: verified.game!.state.global_streak })
+  } else expect(verified.game).toBeUndefined()
 })
 
 it('requires the exact authenticated progress head after an uncertain submission and never resends it', async () => {

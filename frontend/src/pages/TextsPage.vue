@@ -28,12 +28,12 @@ function isAppDocument(document: ProjectDocument): boolean {
 function stageNameFor(document: ProjectDocument): string {
   const project = projectFor(document)
   return document.stage_id
-    ? project?.stages.find((stage) => stage.id === document.stage_id)?.name ?? t('Удалённый источник')
+    ? project?.stages.find((stage) => stage.id === document.stage_id)?.name ?? t(project?.name === 'Общий проект' ? 'Удалённый источник' : 'Удалённый этап')
     : ''
 }
 function nameFor(document: ProjectDocument): string {
   const project = projectFor(document)
-  if (!project) return 'Удалённый проект'
+  if (!project) return t('Удалённый проект')
   return document.stage_id ? `${project.name}: ${stageNameFor(document)}` : project.name
 }
 const items = computed(() => documents.value.filter(isAppDocument).map(document => ({

@@ -3,6 +3,9 @@ import { DOMParser as ProseMirrorParser } from '@tiptap/pm/model'
 import { readEditorViewState, writeEditorViewState } from './editorViewState'
 import { singleTip } from '@/cloud/workPositions'
 import { documentGoal } from './documentGoal'
+import { activityThreshold } from '@/core/progress/streakPreferences'
+import { manuscriptText } from '@/core/progress/documentActivity'
+import { settingsApi } from '@/api/settings'
 import { countTextSymbols } from '@/utils/countTextSymbols'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter } from 'vue-router'
@@ -13,7 +16,7 @@ import { exportDocx } from '@/services/documentDocx'
 import type { DocumentScope, TiptapDocument } from '@/types/documents'
 import { projectsApi } from '@/api/projects'
 import type { Project } from '@/types/api'
-import { convertProjectUnit } from '@/utils/projectPlanning'
+import { convertProjectUnit, writingDayIsoDate } from '@/utils/projectPlanning'
 import { UNIT_FACTORS } from '@/core/projects/units'
 import { announceDataChange, onDataChange } from '@/services/dataChanges'
 import { progressChangeNotification } from '@/utils/progressNotifications'
@@ -96,11 +99,23 @@ const todayGoalLabel = computed(() => {
   if (!entity || entity.today_goal === null) return ''
   return `${locale.formatNumber(entity.today_goal, entityFractionDigits.value)} ${locale.formatUnit(entity.unit, entity.today_goal)}`
 })
+const trackActivity = ref(false)
+const baseline = shallowRef<string>()
+const pendingEdit = ref(false)
+watch(documentState, state => {
+  // SQLite remembers unrecorded edits through autosaves. The editor only
+  // needs to compare unsaved text against the last confirmed snapshot.
+  if (!state || (state.pending_edited_symbols === undefined && baseline.value !== undefined)) return
+  baseline.value = manuscriptText(state.content)
+  pendingEdit.value = !!state.pending_edited_symbols
+}, { flush: 'sync' })
 const canRecordText = computed(() => Boolean(
   projectEntity.value
   && hasRecordableDocument.value
   && textUnits.value !== null
-  && Math.abs(textUnits.value - projectEntity.value.total) >= 0.009,
+  && (Math.abs(textUnits.value - projectEntity.value.total) >= 0.009
+    || trackActivity.value && baseline.value !== undefined
+      && (pendingEdit.value || manuscriptText(editorContent.value) !== baseline.value)),
 ))
 
 function toggleTypewriterMode(): void {
@@ -148,11 +163,26 @@ function repairEditorSnapshot(snapshot: TiptapDocument): void {
 function setZoom(next: number) {
   zoom.value = Math.min(500, Math.max(70, next))
 }
+let dayStart: string | undefined
+let lastLocalDay: string | undefined
+function refreshEditorDay() {
+  if (canLinkWord && lastLocalDay && lastLocalDay !== writingDayIsoDate(dayStart)) {
+    lastLocalDay = writingDayIsoDate(dayStart)
+    void loadProjectEntity().catch(() => undefined)
+  }
+}
 async function loadProjectEntity() {
   const sequence = ++projectLoadSequence
   try {
-    const project = await projectsApi.get(props.scope.projectId)
+    const [project, settings] = await Promise.all([
+      projectsApi.get(props.scope.projectId),
+      canLinkWord ? settingsApi.get().catch(() => undefined) : undefined,
+    ])
     if (sequence !== projectLoadSequence) return
+    dayStart = settings?.values.start_day_time
+    lastLocalDay = writingDayIsoDate(dayStart)
+    trackActivity.value = settings?.values.global_streak === true
+      && activityThreshold(settings.values, project.planning_date) !== undefined
     projectEntity.value = props.scope.stageId
       ? project.stages.find((stage) => stage.id === props.scope.stageId) ?? null
       : project
@@ -165,6 +195,8 @@ async function recordTextProgress(snapshot: TiptapDocument): Promise<void> {
   recording.value = true
   try {
     const result = await saveAndRecord(snapshot)
+    baseline.value = manuscriptText(snapshot)
+    pendingEdit.value = false
     // Saving can change the document even when rounding produced no entry.
     announceDataChange('projects')
     if (!result.progress) {
@@ -345,7 +377,10 @@ watch(content, (next) => { editorContent.value = next }, { deep: true })
 onMounted(() => {
   window.addEventListener('keydown', handleEscape, true)
   window.addEventListener('pagehide', saveEditorPosition)
-  externalTimer = window.setInterval(() => void importExternal(), 5000)
+  externalTimer = window.setInterval(() => {
+    refreshEditorDay()
+    void importExternal()
+  }, 5000)
   void loadProjectEntity().catch(() => undefined)
   stopProjectDataChanges = onDataChange((scope) => {
     if (scope === 'projects') void loadProjectEntity().catch(() => undefined)

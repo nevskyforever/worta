@@ -39,4 +39,19 @@ describe('project read repository resolver', () => {
     expect(invoke).toHaveBeenCalledWith('read_sqlite_projects')
     expect(apiList).not.toHaveBeenCalled()
   })
+
+  it('finds the parent by a partial stage name and respects the selected status', async () => {
+    Object.assign(window, { __TAURI_INTERNALS__: {} })
+    const row = { project_id:null, goal:1000, infinite:0, unit:'symbols', status:'активен',
+      created_at:null, updated_at:null, payload_json:'{}' }
+    invoke.mockResolvedValue({
+      mirror_status:'healthy', project_order:['p','q'],
+      projects:[{...row,id:'p',name:'Роман'}, {...row,id:'q',name:'Повесть'}],
+      stages:[{...row,id:'s',name:'Морской пролог',project_id:'p'}], progress_entries:[],
+    })
+    const projects = getProjectReadRepository()
+    await expect(projects.listProjects({search:'  ПРОЛ  '})).resolves.toMatchObject([{id:'p'}])
+    await expect(projects.listProjects({search:'прол',status:'в архиве'})).resolves.toEqual([])
+    await expect(projects.listProjects({search:'повесть'})).resolves.toMatchObject([{id:'q'}])
+  })
 })

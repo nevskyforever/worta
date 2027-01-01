@@ -85,9 +85,17 @@ function workspaceStubs() {
     IonPage: { template: '<div><slot /></div>' },
     IonSpinner: true,
     ProgressWorkspace: {
-      props: ['textSymbols'],
-      emits: ['record', 'remove'],
-      template: '<div><output class="text-symbols">{{ textSymbols }}</output><button class="progress-record" type="button" @click="$emit(\'record\', { new_total: 25100 })">record</button><button class="progress-remove" type="button" @click="$emit(\'remove\', \'entry-id\')">remove</button></div>',
+      name: 'ProgressWorkspace',
+      props: ['textSymbols', 'activityThreshold', 'error'],
+      emits: ['record', 'remove', 'update:modelValue'],
+      template: `
+        <div class="progress-stub">
+          <output class="text-symbols" :data-threshold="activityThreshold">{{ textSymbols }}</output>
+          <p v-if="error" role="alert">{{ error }}</p>
+          <button class="progress-record" type="button" @click="$emit('record', { new_total: 25100 })">record</button>
+          <button class="progress-remove" type="button" @click="$emit('remove', 'entry-id')">remove</button>
+        </div>
+      `,
     },
     ProjectEditDialog: true,
     ProgressShareMenu: {
@@ -116,7 +124,7 @@ function workspaceStubs() {
       template: '<button class="stage-share" type="button" @click="$emit(\'copy\', project.stages[0])">stage share</button>',
     },
     StatePanel: true,
-    StatisticsWorkspace: true,
+    StatisticsWorkspace: { template: '<div><slot /></div>' },
   }
 }
 
@@ -265,6 +273,42 @@ describe('ProjectDetailPage progress sharing', () => {
     wrapper.unmount()
   })
 
+  it('keeps the completed stage history beside its statistics with a separate timeline', async () => {
+    routeParams.stageId = 'stage-id'
+    const stage = projectFixture({
+      id: 'stage-id', parent_project_id: 'project-id', work_method: 'app',
+      status: 'завершен', completed_at: '2026-09-10', deadline: null, total: 15,
+      progress_entries: Array.from({ length: 15 }, (_, i) => ({
+        id: String(i), new_total: i + 1, new_total_symbols: i + 1, added: 1, added_symbols: 1,
+        added_progress: 0, created_at: '2026-09-08T12:00:00Z',
+      })),
+    })
+    vi.mocked(projectsApi.get).mockResolvedValue(projectFixture({
+      id: 'project-id', stages_enabled: true, stages: [stage],
+    }))
+    vi.mocked(projectsApi.statistics).mockResolvedValue({
+      ...statisticsFixture, entity_id: stage.id, timeline: [{ date: '2026-09-08', value: 15, symbols: 15 }],
+      metrics: { ...statisticsFixture.metrics, entries_count: 15, total: 15, active_days: 1 },
+    })
+    const wrapper = mount(ProjectDetailPage, {
+      global: { plugins: [createPinia()], stubs: { ...workspaceStubs(), StatisticsWorkspace: false, ProgressWorkspace: false } },
+    })
+    try {
+      await flushPromises()
+      expect(wrapper.get('.fact-dates span').text()).toBe('Дата завершения')
+      const columns = wrapper.get('.workspace-columns')
+      expect(columns.get('.progress-workspace h2').text()).toBe('История')
+      expect(columns.get('.progress-workspace').text()).not.toContain('Записей: 15')
+      const countCard = wrapper.findAll('.fact-card').find(card => card.text().includes('Записей прогресса'))
+      expect(countCard?.get('strong').text()).toBe('15')
+      expect(columns.get('[data-metric="entries_count"] dd').text()).toBe('15')
+      expect(columns.findAll('.history-table tbody tr')).toHaveLength(15)
+      expect(columns.findAll('.history-delete:disabled')).toHaveLength(15)
+      expect(columns.findAll('[data-metric]')).toHaveLength(13)
+      expect(wrapper.get('.statistics-workspace > .timeline-layout').find('.plot').exists()).toBe(true)
+    } finally { wrapper.unmount() }
+  })
+
   it('does not render the global streak in project details', async () => {
     vi.mocked(projectsApi.get).mockResolvedValue(projectFixture({
       id: 'project-id',
@@ -277,6 +321,26 @@ describe('ProjectDetailPage progress sharing', () => {
 
     expect(projectsApi.globalStreak).not.toHaveBeenCalled()
     expect(wrapper.find('.detail-streak--global').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('keeps the first rejected entry error next to the form without a second alert or toast', async () => {
+    vi.mocked(projectsApi.get).mockResolvedValue(projectFixture({
+      id: 'project-id', stages_enabled: true,
+      stages: [projectFixture({ id: 'first' }), projectFixture({ id: 'second' })],
+    }))
+    vi.mocked(projectsApi.recordProgress).mockRejectedValueOnce('Ошибка записи')
+    const pinia = createPinia()
+    const wrapper = mountWorkspace(pinia)
+    await flushPromises()
+    await wrapper.get('.progress-record').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.progress-stub [role="alert"]').text()).toBe('Ошибка записи')
+    expect(wrapper.findAll('[role="alert"]')).toHaveLength(1)
+    expect(useNotificationsStore(pinia).notifications).toHaveLength(0)
+    wrapper.getComponent({ name: 'ProgressWorkspace' }).vm.$emit('update:modelValue', 'second')
+    await flushPromises()
+    expect(wrapper.find('.progress-stub [role="alert"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -326,6 +390,8 @@ describe('ProjectDetailPage progress sharing', () => {
     await flushPromises()
 
     const notificationStore = useNotificationsStore(pinia)
+    expect(wrapper.get('.progress-stub').attributes('success')).toBeUndefined()
+    expect(wrapper.text()).not.toContain('В проект добавлено 100 символов')
     expect(notificationStore.notifications).toEqual(expect.arrayContaining([
       expect.objectContaining({
         kind: 'success',
@@ -349,6 +415,10 @@ describe('ProjectDetailPage progress sharing', () => {
     await flushPromises()
     expect(remove).toHaveBeenCalledWith('project-id', null, 'entry-id', ['head'])
     expect(vi.mocked(projectsApi.get).mock.calls.length).toBeGreaterThan(1)
+    expect(wrapper.get('.progress-stub').attributes('success')).toBeUndefined()
+    expect(useNotificationsStore(pinia).notifications).toEqual([
+      expect.objectContaining({ kind: 'success', message: 'Запись прогресса удалена, итог пересчитан.' }),
+    ])
     wrapper.unmount()
   })
 
@@ -381,6 +451,22 @@ describe('ProjectDetailPage progress sharing', () => {
     expect(wrapper.get('.detail-streak--entity').attributes('aria-label')).toContain('Стрик проекта')
     expect(wrapper.get('.detail-streak--entity').attributes('aria-label')).toContain('7 дн.')
     expect(wrapper.get('.detail-streak--entity').text()).toContain('Максимум: 11')
+  })
+
+  it('keeps the activity threshold and remaining daily work separate in project facts', async () => {
+    const settings = await settingsApi.get()
+    vi.mocked(settingsApi.get).mockResolvedValue({
+      ...settings, values:{ ...settings.values, streak_mode:'activity', streak_min_symbols:120 },
+    })
+    vi.mocked(projectsApi.get).mockResolvedValue(projectFixture({
+      id:'project-id', total:240, today_goal:600, activity_today:150, streak_length:1, streak_status:'Go',
+    }))
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    expect(wrapper.get('.activity-today').text()).toContain('150 / 120')
+    expect(wrapper.get('.detail-facts').text()).toContain('Осталось 360')
+    expect(wrapper.get('.text-symbols').attributes('data-threshold')).toBe('120')
+    wrapper.unmount()
   })
 
   it('shows the stage daily target when a stage is open', async () => {

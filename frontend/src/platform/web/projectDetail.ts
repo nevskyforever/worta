@@ -1,6 +1,6 @@
 import { statisticsInputFor } from '@/services/statisticsAdapter'
 import { cumulativePlan } from './cumulativePlan'
-import type { StreakPlan } from './streakGrowth'
+import { priorDayActivity, type StreakPlan } from './streakGrowth'
 import { projectStreakView } from './streakView'
 import { progressPercentage, remainingToGoal, todayIsoDate } from '@/core/projects/calculations'
 import { calculatePureStatistics } from '@/core/statistics/calculations'
@@ -28,7 +28,7 @@ export function projectDetail(snapshot: Snapshot, webCreated: boolean, now = new
     const total = stages.length ? stages.reduce((sum, stage) => sum + stage.total, 0) : chain?.total ?? 0
     if (stages.length ? stages.some(stage => unknown.includes(stage.id) || stage.unit !== unit) : !chain && !webCreated) unknown.push(id)
     const progress_entries = chain?.entries.map(f => ({
-      id: f.entry_id, new_total: f.total, new_total_symbols: Number(progressMicros(f.new_total)) / 1e6,
+      id: f.entry_id, edited_symbols: f.edited_symbols, new_total: f.total, new_total_symbols: Number(progressMicros(f.new_total)) / 1e6,
       added: f.added, added_symbols: f.added_symbols, added_progress: progressPercentage({total: f.added_symbols / UNIT_FACTORS[unit], goal, infinite}),
       created_at: f.occurred_at ?? f.writing_time!, writing_day: f.writing_day,
     })) ?? []
@@ -74,12 +74,16 @@ export function projectDetail(snapshot: Snapshot, webCreated: boolean, now = new
       parent_project_id: parent, status,
       created_at: typeof data.created_at === 'string' ? data.created_at : null,
       updated_at: typeof data.updated_at === 'string' ? data.updated_at : null,
+      completed_at: status === 'завершен' && typeof data.completed_at === 'string' ? data.completed_at : null,
       progress: progressPercentage({goal, infinite, total}), remaining: remainingToGoal({goal, infinite, total}),
       personal_goal: daily, added_today: added, plan_daily_goal: plan, planning_date: day,
+      activity_today: unknown.includes(id) ? undefined : stages.length
+        ? stages.reduce((sum, stage) => sum + (stage.activity_today ?? 0), 0)
+        : Number(priorDayActivity(chain?.entries ?? [], day)) / 1e6,
       today_goal: target,
       work_method: data.work_method === 'sync' || data.work_method === 'app' ? data.work_method : 'manual',
       streak_enabled: data.streak_enabled === true, streak_length: streak?.length ?? 0, max_streak: streak?.max_length ?? 0, streak_status: streak?.status ?? null, auto_freeze: data.auto_freeze === true,
-      notes_updated_at: null, mindmap_updated_at: null, completed_at: null, project_notes: [], mindmap: null,
+      notes_updated_at: null, mindmap_updated_at: null, project_notes: [], mindmap: null,
       combine_stage_mindmaps: data.combine_stage_mindmaps === true, cover_image: null, folder_id: null, sync_available: false,
     }
   }

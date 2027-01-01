@@ -231,7 +231,7 @@ def test_runtime_grants_rollback_and_quota_upgrade(isolated_cluster, monkeypatch
         assert 'revision=game_streak_reward_events restricted=t old_lock_grant=f' in run('verify')
         migrate_to('head')
         for action in ('plan', 'verify'):
-            assert 'revision=sync_profiles restricted=t old_lock_grant=f' in run(action)
+            assert 'revision=activity_streaks restricted=t old_lock_grant=f' in run(action)
         assert 'Target mismatch' in run('apply', target, success=False)
         target = plan()
         _check_http(app, tmp_path)

@@ -10,7 +10,7 @@ const descriptor = { event_id: EVENT, device_id: DEVICE, server_sequence: 1, pro
   entity_type: 'project_metadata' as const, operation: 'upsert' as const, revision: 1, updated_at: NOW, deleted_at: null }
 
 describe('mode-3 metadata transport boundary', () => {
-  it('explicitly advertises the delta reader on pull, recovery and ACK, including after a downgrade on the same device', async () => {
+  it('explicitly advertises the activity and delta readers on pull, recovery and ACK, including after a downgrade on the same device', async () => {
     const empty = { next_cursor: 0, items: [], has_more: false }
     const fetch = vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(Response.json({ ...empty, protocol_version: 3, encrypted_sync_version: 3 }))
@@ -22,6 +22,8 @@ describe('mode-3 metadata transport boundary', () => {
       await encryptedSyncV3Api.recoveryRaw('token', 0, 100, 0, 2)
       await encryptedSyncV3Api.ack('token', DEVICE, 0)
       await encryptedSyncV3Api.documentDeltaReader('token', DEVICE)
+      const readers = fetch.mock.calls.map(([, options]) => new Headers(options?.headers).get('X-Worta-Game-Reader'))
+      expect(readers).toEqual(['24', '24', '24', null])
       const accept = fetch.mock.calls.map(([, options]) => new Headers(options?.headers).get('Accept'))
       expect(accept).toEqual([...Array(3).fill('application/json; worta-document-delta=1'), 'application/json'])
       expect(fetch.mock.calls[3]![1]?.body).toBe(JSON.stringify({ device_id: DEVICE, document_delta_v1: true }))

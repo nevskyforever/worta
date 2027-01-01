@@ -386,7 +386,7 @@ watch(() => form.total, updatePlanFromAmount, { flush: 'sync' })
             <input id="project-auto-freeze" v-model="form.autoFreeze" name="auto_freeze" type="checkbox" />
             <span>
               <strong>{{ t('Использовать заморозку автоматически') }}</strong>
-              <small>{{ t('Если дневная цель не выполнена') }}</small>
+              <small>{{ t('Если стрик не продлён') }}</small>
             </span>
           </label>
         </div>

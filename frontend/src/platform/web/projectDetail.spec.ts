@@ -15,6 +15,23 @@ const progress = stages.map(({id}, i) => presentProgress({
 const snapshot = { project, stages, progress, notes: [], documents: [], maps: [], games: [], accountGame: null, cursor: 1 }
 
 describe('cloud project detail', () => {
+  it('keeps the project and stage completion times independent of later edits and progress', () => {
+    const finished = '2026-11-25T18:00:00.000000Z'
+    const stage = { ...settings, name: 'a', status: 'завершен', deadline: null, personal_goal: 0,
+      auto_freeze: false, streak_enabled: true, work_method: 'manual', completed_at: '2026-11-24T11:00:00Z' }
+    const view = projectDetail({ ...snapshot,
+      project: { ...project, status: 'завершен', payload: { completed_at: finished }, updated_at: '2026-11-27' },
+      stages: [
+        { ...stages[0]!, portable: stage, editedAt: '2026-11-28' },
+        { ...stages[1]!, portable: { ...stage, name: 'b', completed_at: null } },
+      ],
+    }, false)
+    expect(view.project.completed_at).toBe(finished)
+    expect(view.project.stages.map(row => row.completed_at)).toEqual([stage.completed_at, null])
+    expect(projectDetail({ ...snapshot, project: { ...project, status: 'завершен', updated_at: day } }, true)
+      .project.completed_at).toBeNull()
+  })
+
   it('uses stage activity and later edits instead of the shared Desktop publication time', () => {
     const source = { ...snapshot, stages: [
       stages[0]!, { ...stages[1]!, editedAt: day + 'T13:00:00+03:00' },

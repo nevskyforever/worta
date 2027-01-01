@@ -6,7 +6,7 @@ import type { SettingsResponse, SettingsValues } from '@/types/content'
 
 const sqliteSettings = new SQLiteSettingsRepository()
 const DESKTOP_EDITABLE_KEYS = [
-  'game_mode', 'inf_project', 'global_streak', 'show_written_today_in_all_projects',
+  'game_mode', 'inf_project', 'global_streak', 'streak_mode', 'streak_min_symbols', 'show_written_today_in_all_projects',
   'notification_display_time', 'start_day_time', 'language', 'frontend_theme',
   'frontend_motion', 'background_synch', 'frontend_project_filter', 'frontend_project_sort',
   'frontend_stage_sort', 'inventory_filter', 'project_filter', 'project_sort',

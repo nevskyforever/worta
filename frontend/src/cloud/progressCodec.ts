@@ -8,6 +8,7 @@ export interface ProgressFact {
   entry_id:string
   new_total:string
   delta:string
+  edited_symbols?:number
   unit:'symbols'|'A4'|'author_list'|'ficbook_pages'
   occurred_at:string|null
   writing_time:string|null
@@ -50,7 +51,15 @@ export function validateProgressEvent(value:unknown):asserts value is ProgressEv
   const entries=e.entries as unknown[],rebased=e.rebased_from as unknown[]
   if(entries.length>1024||rebased.length>1024)fail('progress_resource_limit')
   const seen=new Set<string>()
-  for(const raw of entries){const f=exact(raw,['entry_id','new_total','delta','unit','occurred_at','writing_time','writing_day']);if(!id(f.entry_id)||seen.has(String(f.entry_id))||!Object.hasOwn(contract.units,String(f.unit))||!day(f.writing_day))fail();seen.add(String(f.entry_id));if(progressMicros(f.new_total)<0n)fail();progressMicros(f.delta);if(f.occurred_at===null?!legacyTime(f.writing_time):!time(f.occurred_at)||f.writing_time!==null)fail();if(f.writing_time!==null&&String(f.writing_time).slice(0,10)!==f.writing_day)fail()}
+  for(const raw of entries){
+    const edited = raw && typeof raw === 'object' && Object.hasOwn(raw, 'edited_symbols')
+    const f=exact(raw,['entry_id','new_total','delta','unit','occurred_at','writing_time','writing_day', ...(edited ? ['edited_symbols'] : [])])
+    if (edited) {
+      if (!Number.isSafeInteger(f.edited_symbols) || Number(f.edited_symbols) < 1 || Number(f.edited_symbols) > 1_000_000_000) fail()
+      const delta = progressMicros(f.delta)
+      if (BigInt(Number(f.edited_symbols)) * 1_000_000n < (delta < 0n ? -delta : delta)) fail()
+    }
+    if(!id(f.entry_id)||seen.has(String(f.entry_id))||!Object.hasOwn(contract.units,String(f.unit))||!day(f.writing_day))fail();seen.add(String(f.entry_id));if(progressMicros(f.new_total)<0n)fail();progressMicros(f.delta);if(f.occurred_at===null?!legacyTime(f.writing_time):!time(f.occurred_at)||f.writing_time!==null)fail();if(f.writing_time!==null&&String(f.writing_time).slice(0,10)!==f.writing_day)fail()}
   if(rebased.some(v=>!id(v))||new Set(rebased).size!==rebased.length)fail()
   if(op==='genesis'||op==='adopt_local'){const m=exact(e.migration,['entry_count','final_total']);if(!Number.isSafeInteger(m.entry_count)||Number(m.entry_count)<entries.length||Number(m.entry_count)>65536||progressMicros(m.final_total)<0n)fail();if((op==='adopt_local'&&(parents.length===0||Number(h.revision)<2))||e.selected_event_id!==null||e.target_entry_id!==null||rebased.length||entries.length>256||progressMicros(e.base_total)<0n)fail()}
   else {if(e.migration!==null||e.base_total!==null||!uuid(e.selected_event_id)||!parents.includes(String(e.selected_event_id)))fail();if(op==='append'&&(entries.length!==1||e.target_entry_id!==null||rebased.length))fail();if(op==='migrate'&&(!entries.length||entries.length>256||e.target_entry_id!==null||rebased.length))fail();if(op==='select'&&(entries.length||rebased.length||e.target_entry_id!==null))fail();if(['correct','tombstone'].includes(String(op))?!id(e.target_entry_id):e.target_entry_id!==null)fail();if(['rebase','correct','tombstone'].includes(String(op))&&entries.length!==rebased.length)fail()}

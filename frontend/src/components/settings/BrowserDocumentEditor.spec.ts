@@ -153,3 +153,30 @@ it('remembers the last local view on backgrounding and restores it in a fresh ta
     vi.unstubAllGlobals()
   }
 })
+
+it('records a same-length revision once after confirmed progress and ignores formatting', async () => {
+  const { wrapper, editor } = await setup(async () => null)
+  try {
+    const title = 'Туман над рекой.'
+    await wrapper.setProps({ trackActivity: true, entity: projectFixture({ total: title.length }) })
+    const record = () => wrapper.findAll('button').find(button => button.text().includes('Добавить запись'))!
+    editor.commands.setTextSelection({ from: 1, to: 5 })
+    editor.commands.toggleBold()
+    await flushPromises()
+    expect(record().attributes('disabled')).toBeDefined()
+    editor.commands.insertContentAt({ from: 1, to: 2 }, 'Р')
+    expect(await wrapper.vm.flush()).toBe(true)
+    await flushPromises()
+    expect(record().attributes('disabled')).toBeUndefined()
+    await record().trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('record')).toEqual([[title.length, 1]])
+    await wrapper.setProps({ failed: true })
+    expect(record().attributes('disabled')).toBeUndefined()
+    await wrapper.setProps({ failed: false, recorded: true })
+    expect(record().attributes('disabled')).toBeDefined()
+    editor.commands.insertContentAt({ from: 1, to: 2 }, 'Т')
+    await flushPromises()
+    expect(record().attributes('disabled')).toBeUndefined()
+  } finally { wrapper.unmount() }
+})
