@@ -1039,6 +1039,58 @@ function displayTheme({ type, colors }) {
   return { ...base, cssVar };
 }
 
+// Keep touch actions on the same mutation paths as keyboard and context menu.
+function nodeControls() {
+  const selected = mind.currentNodes || [];
+  const topic = selected.length === 1 ? selected[0] : null;
+  const node = topic?.nodeObj;
+  const editable = Boolean(!readOnly && topic?.isConnected && !isReadOnlyStageNode(node));
+  const branch = editable && node !== mind.nodeData && !node.nfprogressStageId;
+  return {
+    editing: Boolean(document.querySelector('#input-box')),
+    editable,
+    branch,
+    note: Boolean(node?.nfprogressNote),
+    labels: localePacks[document.documentElement.lang.replace('-', '_')] || en,
+  };
+}
+
+function nodeAction(action) {
+  if (!mind || readOnly) return;
+  const state = nodeControls();
+  viewport?.stopPositioning();
+  if (state.editing) {
+    finishActiveEdit();
+    // An unchanged label does not emit finishEdit. Reconcile the dirty status too.
+    if (action === 'done') return persistMap(false);
+  }
+  if (action === 'undo' || action === 'redo') {
+    mind[action]();
+    scheduleSave();
+    return;
+  }
+  if (!state.editable) return;
+  if (action === 'edit' && !state.editing) mind.beginEdit();
+  if (action === 'child' && !state.note) mind.addChild();
+  if (state.branch) {
+    if (action === 'sibling') mind.insertSibling('after');
+    if (action === 'parent' && !state.note) mind.insertParent();
+    if (action === 'remove') mind.removeNodes([...mind.currentNodes]);
+  }
+  // Focus within the tap gesture so mobile browsers can open the keyboard.
+  document.querySelector('#input-box')?.focus({ preventScroll: true });
+}
+
+function revealInput() {
+  const input = document.querySelector('#input-box');
+  if (!input) return;
+  const rect = input.getBoundingClientRect();
+  const bounds = mind.container.getBoundingClientRect();
+  const dx = Math.max(bounds.left + 8 - rect.left, Math.min(0, bounds.right - 8 - rect.right));
+  const dy = Math.max(bounds.top + 8 - rect.top, Math.min(0, bounds.bottom - 8 - rect.bottom));
+  if (dx || dy) mind.move(dx, dy);
+}
+
 function initialize(payload) {
   viewport?.dispose();
   viewport = null;
@@ -1141,6 +1193,7 @@ window.nfprogressMindMap = {
     mind.changeTheme(displayTheme(appearance), false);
     mind.linkDiv();
   },
+  nodeControls, nodeAction, revealInput,
   getDataString(finishEditing = true) {
     // An earlier server acknowledgement must not blur a newer in-place edit.
     if (!finishEditing && document.activeElement?.closest('#input-box')) return null;

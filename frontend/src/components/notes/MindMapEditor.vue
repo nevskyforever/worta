@@ -1,8 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { IonIcon, IonSpinner } from '@ionic/vue'
-import { documentAttachOutline, informationCircleOutline, locateOutline, saveOutline } from 'ionicons/icons'
+import {
+  documentAttachOutline, informationCircleOutline, arrowRedoOutline, arrowUndoOutline, checkmarkOutline, createOutline, gitBranchOutline,
+  locateOutline, returnDownForwardOutline, returnUpBackOutline, saveOutline, trashOutline,
+} from 'ionicons/icons'
 
+import { nodeLabels } from '@/content/mobileMap'
 import { apiErrorMessage } from '@/api/client'
 import { useMapViewport } from '@/cloud/workPositions'
 import { isMapViewport, type MapViewport } from '@/search/mapViewport'
@@ -14,6 +18,8 @@ import {
   parseMindMapEvents,
   type MapAppearance,
   type MindMapInitialization,
+  type NodeAction,
+  type NodeControls,
 } from '@/components/notes/mindMapBridge'
 import { useProjectsStore } from '@/stores/projects'
 import { useLocaleStore } from '@/stores/locale'
@@ -24,6 +30,7 @@ const props = defineProps<{
   workspace?: boolean
   secureReadOnly?: boolean
   cloud?: boolean
+  mobile?: boolean
   map: MindMapResponse
   persist: (data: JsonObject, scope: NotesScope, expectedHeads?: JsonObject, baseline?: JsonObject) => Promise<MindMapResponse>
   importXMind: (file: File, scope: NotesScope) => Promise<XMindImportResponse>
@@ -128,6 +135,50 @@ function initialPayload(): MindMapInitialization {
   }
 }
 
+const controls = ref<NodeControls>()
+const editing = computed(() => props.mobile && !props.map.read_only && controls.value?.editing)
+const keyboardStyle = ref<Record<string, string>>({})
+let layoutFrame = 0
+
+function updateKeyboard() {
+  cancelAnimationFrame(layoutFrame)
+  if (!editing.value) return
+  const visual = window.visualViewport
+  const hostTop = frame.value?.closest('.notes-workspace--map')?.getBoundingClientRect().top ?? 0
+  const top = visual?.offsetTop ?? 0
+  keyboardStyle.value = {
+    top: Math.max(0, top - hostTop) + 'px',
+    height: ((visual?.height ?? window.innerHeight) - Math.max(0, hostTop - top)) + 'px',
+  }
+  layoutFrame = requestAnimationFrame(() => mindMapBridge(frame.value)?.revealInput())
+}
+
+watch([editing, () => props.mobile], () => {
+  syncInsets()
+  updateKeyboard()
+}, { flush: 'post' })
+const nodeButtons = computed(() => {
+  const state = controls.value
+  if (!state) return []
+  const labels = nodeLabels[locale.language]
+  const buttons: [NodeAction, string, string, boolean][] = [
+    state.editing ? ['done', checkmarkOutline, t('Готово'), true] : ['edit', createOutline, t('Изменить'), state.editable],
+    ['child', gitBranchOutline, state.labels.addChild, state.editable && !state.note],
+    ['sibling', returnDownForwardOutline, state.labels.addSibling, state.branch],
+    ['parent', returnUpBackOutline, state.labels.addParent, state.branch && !state.note],
+    ['undo', arrowUndoOutline, labels.undo, true],
+    ['redo', arrowRedoOutline, labels.redo, true],
+    ['remove', trashOutline, state.labels.removeNode, state.branch],
+  ]
+  return buttons
+})
+
+function runAction(action: NodeAction) {
+  mindMapBridge(frame.value)?.nodeAction(action)
+  pollEvents()
+  updateKeyboard()
+}
+
 function stopPolling(): void {
   if (pollTimer !== null) window.clearInterval(pollTimer)
   pollTimer = null
@@ -138,6 +189,8 @@ function syncInsets(): void {
   const root = frame.value?.contentDocument?.documentElement
   const host = frame.value?.closest('.notes-workspace--map')
   if (!root || !host) return
+  root.classList.toggle('node-editing', !!editing.value)
+  root.classList.toggle('touch-map', !!props.mobile)
   const style = getComputedStyle(host)
   for (const edge of ['top', 'left', 'bottom', 'right']) {
     root.style.setProperty('--' + edge, style.getPropertyValue('padding-' + edge))
@@ -148,6 +201,7 @@ function iframeLoaded(): void {
   viewportRead?.abort()
   stopPolling()
   ready.value = false
+  controls.value = undefined
   initialized = false
   errorMessage.value = null
   statusMessage.value = t('Загрузка карты…')
@@ -204,6 +258,12 @@ function pollEvents(closing = false): void {
   let payload: string
   try {
     payload = bridge.takeEvents()
+    if (props.mobile && !props.map.read_only && bridge.nodeControls) {
+      const next = bridge.nodeControls()
+      const current = controls.value
+      if (!current || current.editing !== next.editing || current.editable !== next.editable
+        || current.branch !== next.branch || current.note !== next.note) controls.value = next
+    }
   } catch {
     errorMessage.value = t('Связь с редактором карты прервана.')
     stopPolling()
@@ -426,11 +486,18 @@ function onPageHide(event: Event) {
 }
 onMounted(() => {
   if (props.workspace) window.addEventListener('resize', syncInsets)
+  window.visualViewport?.addEventListener('resize', updateKeyboard)
+  window.visualViewport?.addEventListener('scroll', updateKeyboard)
+  window.addEventListener('resize', updateKeyboard)
   window.addEventListener('pagehide', onPageHide)
   document.addEventListener('visibilitychange', onPageHide)
 })
 onBeforeUnmount(() => {
   window.removeEventListener('resize', syncInsets)
+  window.visualViewport?.removeEventListener('resize', updateKeyboard)
+  window.visualViewport?.removeEventListener('scroll', updateKeyboard)
+  window.removeEventListener('resize', updateKeyboard)
+  cancelAnimationFrame(layoutFrame)
   window.removeEventListener('pagehide', onPageHide)
   document.removeEventListener('visibilitychange', onPageHide)
   // Drain a final pan or zoom even if the next 150 ms poll hasn't run.
@@ -452,7 +519,8 @@ defineExpose({ dismissInfo, focusNode, updateNodeNote, removeNodeNote, saveNow, 
 </script>
 
 <template>
-  <section class="mindmap-editor" :class="{ 'mindmap-editor--workspace': workspace }" :aria-label="t('Карта проекта')">
+  <section class="mindmap-editor" :class="{ 'mindmap-editor--workspace': workspace, 'mobile-map': mobile, 'editing-node': editing }"
+    :style="editing ? keyboardStyle : undefined" :aria-label="t('Карта проекта')">
     <header class="mindmap-editor__toolbar">
       <div class="mindmap-editor__status" aria-live="polite">
         <IonSpinner v-if="saving" name="dots" aria-hidden="true" />
@@ -541,6 +609,14 @@ defineExpose({ dismissInfo, focusNode, updateNodeNote, removeNodeNote, saveNow, 
       referrerpolicy="no-referrer"
       @load="iframeLoaded"
     />
+    <div v-if="mobile && !map.read_only && controls" class="node-controls" role="group" :aria-label="t('Редактор карты')">
+      <button v-for="[action, icon, label, enabled] in nodeButtons" :key="action"
+        type="button" :class="action" :title="label" :aria-label="label" :disabled="!enabled"
+        @pointerdown.prevent @mousedown.prevent @click="runAction(action)">
+        <IonIcon :icon="icon" aria-hidden="true" />
+        <span>{{ nodeLabels[locale.language][action] }}</span>
+      </button>
+    </div>
   </section>
 </template>
 
@@ -760,4 +836,72 @@ defineExpose({ dismissInfo, focusNode, updateNodeNote, removeNodeNote, saveNow, 
     bottom: calc(var(--map-bottom) + 7rem);
   }
 }
+.mobile-map .mindmap-editor__status {
+  top: calc(max(var(--map-gap), env(safe-area-inset-top)) + 3.75rem);
+  bottom: auto;
+  max-width: calc(100% - var(--map-left) - var(--map-right));
+  min-height: 2.25rem;
+}
+.mobile-map .mindmap-editor__notices,
+.mobile-map .mindmap-editor__error {
+  top: calc(max(var(--map-gap), env(safe-area-inset-top)) + 6.75rem);
+  bottom: auto;
+  z-index: 1;
+}
+.mobile-map:has(.node-controls) .mindmap-editor__frame {
+  height: calc(100% - 3.5rem - env(safe-area-inset-bottom));
+}
+.mobile-map.editing-node {
+  display: flex;
+  flex-direction: column;
+  position: absolute;
+  inset-inline: 0;
+  z-index: 1;
+  min-height: 0;
+  border: none;
+  border-radius: 0;
+  padding-top: env(safe-area-inset-top);
+  box-sizing: border-box;
+}
+.editing-node .mindmap-editor__actions { display: none; }
+.editing-node .mindmap-editor__status,
+.editing-node .mindmap-editor__frame,
+.editing-node .node-controls {
+  position: static;
+  flex: none;
+  max-width: 100%;
+  border-radius: 0;
+}
+.editing-node .mindmap-editor__frame { flex: 1 1 0; z-index: auto; }
+.editing-node .mindmap-editor__error,
+.editing-node .mindmap-editor__notices { top: 2.75rem; }
+.node-controls {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  background: var(--nf-color-surface);
+  flex: none;
+  display: flex;
+  overflow-x: auto;
+  touch-action: pan-x;
+  padding: 2px max(2px, env(safe-area-inset-right)) max(2px, env(safe-area-inset-bottom)) max(2px, env(safe-area-inset-left));
+  border-top: 1px solid var(--nf-color-border);
+}
+
+.editing-node .node-controls { padding-bottom: 2px; }
+.node-controls button {
+  display: grid;
+  place-items: center;
+  flex: 1 0 44px;
+  min-height: 48px;
+  padding: 4px 3px;
+  gap: 2px;
+  background: transparent;
+  color: var(--nf-color-primary);
+  font-size: 1.3rem;
+}
+.node-controls span { font-size: .65rem; line-height: 1.15; }
+.node-controls .remove { color: var(--nf-color-danger); }
+.node-controls .done { background: var(--nf-color-primary-soft); border-radius: .6rem; }
+.node-controls button:disabled { opacity: .35; }
 </style>

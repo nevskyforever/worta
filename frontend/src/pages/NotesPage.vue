@@ -12,6 +12,7 @@ import {
   searchOutline,
 } from 'ionicons/icons'
 
+import { phoneLayout, useLayoutQuery } from '@/composables/useLayoutQuery'
 import MindMapEditor from '@/components/notes/MindMapEditor.vue'
 import NoteCard from '@/components/notes/NoteCard.vue'
 import NoteEditorDialog from '@/components/notes/NoteEditorDialog.vue'
@@ -76,6 +77,8 @@ if (props.cloud) watch(editingNote, note => props.cloud?.changed(!!note), { flus
 const editingMatch = ref<string>()
 const editorClosing = ref(false)
 const pendingFocusNode = ref<string | null>(null)
+const touchLayout = useLayoutQuery(phoneLayout + ', (any-pointer: coarse)')
+const mobileMap = computed(() => !!props.cloud && touchLayout.value && activeView.value === 'mindmap')
 const mindMapEditor = ref<InstanceType<typeof MindMapEditor> | null>(null)
 const searchResource = inject(searchResourceKey, null)
 const notesGrid = ref<HTMLElement | null>(null)
@@ -432,6 +435,7 @@ onBeforeUnmount(workspace.invalidate)
             ref="mindMapEditor"
             :map="workspace.mindMap.value"
             :cloud="!!cloud"
+            :mobile="mobileMap"
             :secure-read-only="!!cloud && workspace.mindMap.value.read_only"
             @changed="cloud?.changed($event)"
             :persist="workspace.saveMindMap"
