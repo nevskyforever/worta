@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { IonSpinner } from '@ionic/vue'
+import { computed, ref, watch } from 'vue'
+import { IonIcon, IonSpinner } from '@ionic/vue'
+import { calendarOutline, speedometerOutline, trophyOutline } from 'ionicons/icons'
+import { UNIT_FACTORS } from '@/core/projects/units'
+import WritingLineChart from './WritingLineChart.vue'
 
 import { useLocaleStore } from '@/stores/locale'
 import type { PureStatistics } from '@/core/statistics/types'
@@ -21,39 +24,48 @@ const emit = defineEmits<{ retry: [] }>()
 const selectedEntityId = defineModel<string>('entityId', { default: '' })
 const locale = useLocaleStore()
 const t = locale.translate
-const timelinePanel = ref<HTMLElement | null>(null)
-const chartVisible = ref(false)
-let timelineObserver: IntersectionObserver | undefined
+const mode = ref<'total' | 'daily'>('total')
+const date = ref<string>()
+const historyOpen = ref(false)
+watch(() => props.statistics?.entity_id, () => {
+  date.value = undefined
+  historyOpen.value = false
+})
 
 type MetricKey = keyof StatisticsMetrics
+const labels = {
+  entries_count: 'Записей',
+  total: 'Всего написано',
+  average_symbols_per_active_day: 'Среднее символов за активный день',
+  average_symbols_per_entry: 'Среднее символов в записи',
+  average_entries_per_active_day: 'Среднее записей за активный день',
+  active_days: 'Активных дней',
+  active_days_percent: 'Доля активных дней',
+  current_streak: 'Текущий стрик',
+  max_streak: 'Лучший стрик',
+  best_day: 'Лучший день',
+  best_weekday: 'Самый продуктивный день недели',
+  freezes_used: 'Использовано заморозок',
+  days_since_start: 'Дней с начала',
+} satisfies Record<MetricKey, string>
 
-const metricDefinitions: Array<{ key: MetricKey; label: string }> = [
-  { key: 'entries_count', label: 'Записей' },
-  { key: 'total', label: 'Всего написано' },
-  { key: 'average_symbols_per_active_day', label: 'Среднее символов за активный день' },
-  { key: 'average_symbols_per_entry', label: 'Среднее символов в записи' },
-  { key: 'average_entries_per_active_day', label: 'Среднее записей за активный день' },
-  { key: 'active_days', label: 'Активных дней' },
-  { key: 'active_days_percent', label: 'Доля активных дней' },
-  { key: 'current_streak', label: 'Текущий стрик' },
-  { key: 'max_streak', label: 'Лучший стрик' },
-  { key: 'best_day', label: 'Лучший день' },
-  { key: 'best_weekday', label: 'Самый продуктивный день недели' },
-  { key: 'freezes_used', label: 'Использовано заморозок' },
-  { key: 'days_since_start', label: 'Дней с начала' },
-]
+const overview = ['total', 'average_symbols_per_active_day', 'active_days', 'current_streak'] as const
+const groups = [
+  { title: 'Темп работы', icon: speedometerOutline,
+    keys: ['entries_count', 'average_symbols_per_entry', 'average_entries_per_active_day'] },
+  { title: 'Регулярность', icon: calendarOutline,
+    keys: ['days_since_start', 'active_days_percent', 'freezes_used'] },
+  { title: 'Рекорды', icon: trophyOutline,
+    keys: ['max_streak', 'best_weekday', 'best_day'] },
+] as const
 
-const maxTimelineValue = computed(() =>
-  Math.max(1, ...(props.statistics?.timeline.map((item) => Math.abs(item.value)) ?? [])),
-)
 function formatMetric(key: MetricKey): string {
   const metrics = props.statistics?.metrics
   if (!metrics) return '—'
   if (key === 'best_day') {
     const value = metrics.best_day
     if (!value) return '—'
-    const unit = locale.formatUnit('symbols', value.symbols)
-    return `${locale.formatDate(value.date)} · ${locale.formatNumber(value.symbols, 0)} ${unit}`
+    return locale.formatDate(value.date)
   }
   if (key === 'best_weekday') {
     const value = metrics.best_weekday
@@ -80,64 +92,33 @@ function formatValue(value: number, unit: UnitCode): string {
   return locale.formatNumber(value, unit === 'symbols' ? 0 : 2)
 }
 
-function barWidth(value: number): string {
-  return `${Math.max(2, Math.abs(value) / maxTimelineValue.value * 100)}%`
-}
-
-const cumulativeTimeline = computed(() => {
-  const dailyChange = (props.statistics?.timeline ?? [])
-    .reduce((sum, item) => sum + item.value, 0)
-  let total = (props.statistics?.metrics.total ?? dailyChange) - dailyChange
-  return (props.statistics?.timeline ?? []).map((item) => {
-    total += item.value
-    return { ...item, total }
-  })
+// Work back from the actual balance so imported text is retained. The
+// individually rounded page counts in the history are not additive.
+const timeline = computed(() => {
+  const stats = props.statistics
+  if (!stats) return []
+  const factor = UNIT_FACTORS[stats.unit]
+  let laterSymbols = 0
+  const rows = stats.timeline.map(item => ({ ...item, total: 0 }))
+  for (let index = rows.length - 1; index >= 0; index--) {
+    const row = rows[index]!
+    row.total = stats.metrics.total - laterSymbols / factor
+    laterSymbols += row.symbols
+  }
+  return rows
 })
-const cumulativeRange = computed(() => {
-  const values = cumulativeTimeline.value.map((item) => item.total)
-  const minimum = Math.min(0, ...values)
-  const maximum = Math.max(1, ...values)
-  return { minimum, maximum, size: Math.max(1, maximum - minimum) }
-})
-function chartY(total: number) {
-  return 92 - (total - cumulativeRange.value.minimum) / cumulativeRange.value.size * 84
+const points = computed(() => timeline.value.map(row => ({
+  date: row.date, value: mode.value === 'total' ? row.total : row.symbols,
+})))
+function signed(value: number) {
+  return (value > 0 ? '+' : '') + locale.formatNumber(value, 2)
 }
-
-const chartPoints = computed(() => cumulativeTimeline.value.map((item, index, items) => {
-  const x = items.length === 1 ? 50 : 4 + index / (items.length - 1) * 92
-  const y = chartY(item.total)
-  return `${x},${y}`
-}).join(' '))
-
-function observeTimeline(): void {
-  timelineObserver?.disconnect()
-  chartVisible.value = false
-  void nextTick(() => {
-    if (!timelinePanel.value) return
-    if (!('IntersectionObserver' in window)) {
-      chartVisible.value = true
-      return
-    }
-    timelineObserver = new IntersectionObserver(([entry]) => {
-      if (!entry?.isIntersecting) return
-      chartVisible.value = true
-      timelineObserver?.disconnect()
-    }, { threshold: 0.2 })
-    timelineObserver.observe(timelinePanel.value)
-  })
-}
-
-watch(() => props.statistics?.timeline, observeTimeline, { deep: true, immediate: true })
-onBeforeUnmount(() => timelineObserver?.disconnect())
 </script>
 
 <template>
   <section class="statistics-workspace" aria-labelledby="statistics-heading">
     <div class="statistics-heading">
-      <div>
-        <p>{{ t('Динамика работы') }}</p>
-        <h2 id="statistics-heading">{{ t('Статистика') }}</h2>
-      </div>
+      <h2 id="statistics-heading">{{ t('Статистика') }}</h2>
       <label v-if="project?.stages.length && !fixedStageId" class="statistics-entity" for="statistics-entity">
         <span>{{ t('Статистика по') }}</span>
         <select id="statistics-entity" v-model="selectedEntityId" :disabled="loading">
@@ -164,101 +145,161 @@ onBeforeUnmount(() => timelineObserver?.disconnect())
     </div>
     <p v-else-if="error" class="statistics-error" role="alert">{{ error }}</p>
     <template v-else-if="statistics">
-      <dl class="metric-grid">
-        <div v-for="metric in metricDefinitions" :key="metric.key" class="metric-card">
-          <dt>{{ t(metric.label) }}</dt>
-          <dd>{{ formatMetric(metric.key) }}</dd>
+      <div class="summary">
+        <dl class="overview">
+          <div v-for="key in overview" :key="key" :data-metric="key">
+            <dt>{{ t(labels[key]) }}</dt>
+            <dd>{{ formatMetric(key) }}
+              <small v-if="key === 'total'">{{ locale.formatUnit(statistics.unit, statistics.metrics.total) }}</small>
+            </dd>
+          </div>
+        </dl>
+        <div class="groups">
+          <section v-for="group in groups" :key="group.title" class="metric-group">
+            <h3><IonIcon :icon="group.icon" aria-hidden="true" />{{ t(group.title) }}</h3>
+            <dl>
+              <div v-for="key in group.keys" :key="key" :data-metric="key">
+                <dt>{{ t(labels[key]) }}</dt>
+                <dd>{{ formatMetric(key) }}
+                  <small v-if="key === 'best_day' && statistics.metrics.best_day">
+                    {{ locale.formatNumber(statistics.metrics.best_day.symbols, 0) }}
+                    {{ locale.formatUnit('symbols', statistics.metrics.best_day.symbols) }}
+                  </small>
+                </dd>
+              </div>
+            </dl>
+          </section>
         </div>
-      </dl>
-
-      <div class="timeline-heading">
-        <h3>{{ t('Прогресс по дням') }}</h3>
-        <span>{{ t('Активных дней') }}: {{ statistics.timeline.length }}</span>
       </div>
-      <div v-if="statistics.timeline.length" ref="timelinePanel" class="timeline-layout">
-        <div class="timeline-bars" :class="{ 'timeline-bars--visible': chartVisible }" aria-hidden="true">
-          <div v-for="item in statistics.timeline" :key="item.date" class="timeline-row">
-            <span>{{ locale.formatDate(item.date) }}</span>
-            <div class="timeline-track">
-              <i
-                :class="{ 'timeline-bar--negative': item.value < 0 }"
-                :style="{ '--bar-width': barWidth(item.value) }"
-              />
+
+      <section v-if="timeline.length" :key="statistics.entity_id" class="timeline-layout">
+        <div class="timeline-heading">
+          <h3>{{ t('Динамика работы') }}</h3>
+          <div class="modes" role="group" :aria-label="t('Динамика работы')">
+            <button type="button" :aria-pressed="mode === 'total'" @click="mode = 'total'">{{ t('Объём текста') }}</button>
+            <button type="button" :aria-pressed="mode === 'daily'" @click="mode = 'daily'">{{ t('По дням') }}</button>
+          </div>
+        </div>
+        <WritingLineChart v-model:date="date" :points="points" :mode="mode"
+          :unit="mode === 'total' ? statistics.unit : 'symbols'"
+          :label="mode === 'total' ? t('График роста общего прогресса') : t('Прогресс по дням')" />
+        <details class="history" @toggle="historyOpen = ($event.currentTarget as HTMLDetailsElement).open">
+          <summary>{{ t('История по дням') }}</summary>
+          <div v-if="historyOpen" class="timeline-list">
+            <div class="timeline-labels">
+              <span>{{ t('Дата') }}</span><span>{{ t('Изменение объёма') }}</span><span>{{ t('Объём текста') }}</span>
             </div>
-            <strong>{{ item.value > 0 ? '+' : '' }}{{ formatValue(item.value, statistics.unit) }}</strong>
+            <div v-for="item in timeline" :key="item.date" class="timeline-row">
+              <time :datetime="item.date">{{ locale.formatDate(item.date) }}</time>
+              <span :class="{ decrease: item.symbols < 0 }">
+                {{ signed(item.symbols) }} {{ locale.formatUnit('symbols', item.symbols) }}
+                <small v-if="statistics.unit !== 'symbols'">{{ signed(item.value) }} {{ locale.formatUnit(statistics.unit, item.value) }}</small>
+              </span>
+              <strong>{{ formatValue(item.total, statistics.unit) }} {{ locale.formatUnit(statistics.unit, item.total) }}</strong>
+            </div>
           </div>
-        </div>
-
-        <div class="progress-chart" :class="{ 'progress-chart--visible': chartVisible }">
-          <div class="progress-chart__caption">
-            <span>{{ t('Общее количество единиц') }}</span>
-            <strong>{{ formatValue(cumulativeTimeline.at(-1)?.total ?? 0, statistics.unit) }}</strong>
-          </div>
-          <svg viewBox="0 0 100 100" role="img" :aria-label="t('График роста общего прогресса')" preserveAspectRatio="none">
-            <line x1="4" x2="96" y1="92" y2="92" />
-            <line x1="4" x2="4" y1="4" y2="92" />
-            <circle v-if="cumulativeTimeline.length === 1" cx="50" :cy="chartY(cumulativeTimeline[0]!.total)"
-              r="0.1" stroke="var(--nf-color-primary)" stroke-width="8" vector-effect="non-scaling-stroke" />
-            <polyline v-else :points="chartPoints" />
-          </svg>
-          <div class="progress-chart__y-axis" aria-hidden="true">
-            <span>{{ formatValue(cumulativeRange.maximum, statistics.unit) }}</span>
-            <span>{{ formatValue(cumulativeRange.minimum, statistics.unit) }}</span>
-          </div>
-          <div class="progress-chart__axis"><span>{{ locale.formatDate(statistics.timeline[0]?.date ?? null) }}</span><span>{{ locale.formatDate(statistics.timeline.at(-1)?.date ?? null) }}</span></div>
-        </div>
-      </div>
+        </details>
+      </section>
       <p v-else class="statistics-empty">{{ t('Добавьте первую запись, чтобы увидеть динамику.') }}</p>
     </template>
   </section>
 </template>
 
 <style scoped>
-.statistics-workspace { margin-top: var(--nf-space-7); }
-.statistics-heading { display: flex; gap: var(--nf-space-4); align-items: flex-end; justify-content: space-between; margin-bottom: var(--nf-space-4); }
-.statistics-heading p { margin: 0 0 var(--nf-space-1); color: var(--nf-color-accent); font-size: 0.72rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }
-.statistics-heading h2 { margin: 0; color: var(--nf-color-text); font-family: var(--nf-font-serif); font-size: clamp(1.7rem, 4vw, 2.3rem); }
-.statistics-entity { display: grid; gap: var(--nf-space-1); min-width: min(18rem, 45vw); margin-left: auto; color: var(--nf-color-text-muted); font-size: 0.75rem; font-weight: 700; }
-.statistics-entity select { min-height: 2.75rem; padding: 0.55rem 0.75rem; border: 1px solid var(--nf-color-border); border-radius: var(--nf-radius-sm); background: var(--nf-color-surface); color: var(--nf-color-text); }
-.statistics-state,
-.statistics-error,
-.statistics-empty { display: flex; gap: var(--nf-space-2); align-items: center; margin: 0; padding: var(--nf-space-5); border: 1px solid var(--nf-color-border); border-radius: var(--nf-radius-md); background: var(--nf-color-surface); color: var(--nf-color-text-muted); }
+.statistics-workspace {
+  container-type: inline-size;
+  margin-top: var(--nf-space-6);
+  color: var(--nf-color-text);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  --rule: color-mix(in srgb, var(--nf-color-border) 58%, transparent);
+}
+h2, h3, dl, dd { margin: 0; }
+.statistics-heading, .timeline-heading {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: var(--nf-space-3); margin-bottom: var(--nf-space-4);
+}
+.statistics-heading h2 { font-size: clamp(1.35rem, 3cqi, 1.75rem); font-weight: 650; }
+.statistics-entity { display: flex; align-items: center; gap: .75rem; min-width: 0; color: var(--nf-color-text-muted); font-size: .85rem; }
+.statistics-entity select {
+  min-width: 0; width: min(17rem, 40cqi); min-height: 2.4rem; padding: .45rem .7rem;
+  border: 1px solid var(--nf-color-border); border-radius: var(--nf-radius-sm); background: var(--nf-color-surface); color: var(--nf-color-text);
+}
+.statistics-state, .statistics-error, .statistics-empty, .summary, .timeline-layout {
+  padding: clamp(1rem, 2.3cqi, 1.5rem); border: 1px solid var(--nf-color-border);
+  border-radius: var(--nf-radius-md); background: var(--nf-color-surface);
+}
+.statistics-state, .statistics-error, .statistics-empty {
+  display: flex; gap: var(--nf-space-2); align-items: center; margin: 0; color: var(--nf-color-text-muted);
+}
 .statistics-state ion-spinner { width: 1.25rem; height: 1.25rem; }
 .statistics-error { border-color: color-mix(in srgb, var(--nf-color-danger) 40%, var(--nf-color-border)); color: var(--nf-color-danger); }
-.metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--nf-space-3); margin: 0; }
-.metric-card { min-width: 0; padding: var(--nf-space-4); border: 1px solid var(--nf-color-border); border-radius: var(--nf-radius-md); background: var(--nf-color-surface); }
-.metric-card dt { min-height: 2.2em; color: var(--nf-color-text-muted); font-size: 0.75rem; line-height: 1.35; }
-.metric-card dd { margin: var(--nf-space-2) 0 0; overflow-wrap: anywhere; color: var(--nf-color-text); font-family: var(--nf-font-serif); font-size: clamp(1.05rem, 2vw, 1.4rem); font-weight: 750; }
-.timeline-heading { display: flex; align-items: baseline; justify-content: space-between; margin-top: var(--nf-space-6); }
-.timeline-heading h3 { margin: 0; color: var(--nf-color-text); font-size: 1rem; }
-.timeline-heading span { color: var(--nf-color-text-muted); font-size: 0.78rem; }
-.timeline-layout { display: grid; gap: var(--nf-space-3); margin-top: var(--nf-space-3); }
-.timeline-bars { display: grid; max-height: 18rem; gap: var(--nf-space-2); align-content: start; overflow-y: auto; padding: var(--nf-space-3); border: 1px solid var(--nf-color-border); border-radius: var(--nf-radius-md); background: var(--nf-color-surface); }
-.timeline-row { display: grid; grid-template-columns: 6.8rem minmax(4rem, 1fr) 5rem; gap: var(--nf-space-2); align-items: center; color: var(--nf-color-text-muted); font-size: 0.72rem; }
-.timeline-row strong { overflow: hidden; color: var(--nf-color-text); text-align: right; text-overflow: ellipsis; }
-.timeline-track { height: 0.55rem; overflow: hidden; border-radius: var(--nf-radius-pill); background: var(--nf-color-surface-muted); }
-.timeline-track i { display: block; width: 0 !important; height: 100%; border-radius: inherit; background: var(--nf-color-primary); transition: width 700ms cubic-bezier(.2,.8,.2,1); }
-.timeline-bars--visible .timeline-track i { width: var(--bar-width, 0) !important; }
-.timeline-track .timeline-bar--negative { background: var(--nf-color-danger); }
-.progress-chart { position: relative; padding: var(--nf-space-3); border: 1px solid var(--nf-color-border); border-radius: var(--nf-radius-md); background: var(--nf-color-surface); }
-.progress-chart__caption, .progress-chart__axis { display: flex; justify-content: space-between; gap: var(--nf-space-2); color: var(--nf-color-text-muted); font-size: .72rem; }
-.progress-chart__caption strong { color: var(--nf-color-text); font-variant-numeric: tabular-nums; }
-.progress-chart svg { display: block; width: 100%; height: 10rem; margin-top: var(--nf-space-2); overflow: visible; }
-.progress-chart__y-axis { position: absolute; top: 3.3rem; bottom: 2.2rem; left: 1.15rem; display: flex; flex-direction: column; justify-content: space-between; color: var(--nf-color-text-muted); font-size: .62rem; pointer-events: none; }
-.progress-chart line { stroke: var(--nf-color-border); stroke-width: .6; }
-.progress-chart polyline { fill: none; stroke: var(--nf-color-primary); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 180; stroke-dashoffset: 180; transition: stroke-dashoffset 900ms cubic-bezier(.2,.8,.2,1); }
-.progress-chart--visible polyline { stroke-dashoffset: 0; }
-
-@media (max-width: 70rem) {
-  .metric-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.overview, .groups { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.overview { padding-bottom: 1.15rem; border-bottom: 1px solid var(--rule); }
+.overview > div { display: flex; flex-direction: column; justify-content: space-between; gap: .4rem; padding-inline-end: 1rem; }
+.overview > div + div { border-inline-start: 1px solid var(--rule); padding-inline-start: 1.3rem; }
+dt, small, .timeline-labels { color: var(--nf-color-text-muted); line-height: 1.35; }
+dt { font-size: .84rem; }
+.overview dd { font-size: clamp(1.25rem, 2.75cqi, 1.8rem); font-weight: 650; letter-spacing: -.025em; }
+.overview [data-metric=total] dd { color: var(--nf-color-primary); }
+.overview small { font-size: .85rem; font-weight: 500; letter-spacing: normal; }
+.groups { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3.75cqi; padding-top: 1.15rem; }
+h3 { display: flex; align-items: center; gap: .5rem; font-size: 1rem; font-weight: 650; }
+h3 ion-icon { flex: none; font-size: 1.12rem; color: var(--nf-color-primary); }
+.metric-group dl { margin-top: .5rem; }
+.metric-group dl > div {
+  display: flex; align-items: baseline; justify-content: space-between; gap: .8rem;
+  padding-block: .52rem;
 }
-@media (max-width: 42rem) {
+.metric-group dl > div + div { border-top: 1px solid var(--rule); }
+.metric-group dl > div:last-child { padding-bottom: 0; }
+.metric-group dd { flex: none; max-width: 56%; font-size: .9rem; font-weight: 600; text-align: end; }
+.metric-group small, .timeline-row small { display: block; font-size: .78rem; font-weight: 400; margin-top: .16rem; }
+.timeline-layout, .statistics-empty { margin-top: 1rem; }
+.timeline-heading { margin-bottom: .65rem; }
+.modes { display: inline-flex; gap: .12rem; padding: .18rem; border-radius: .65rem; background: var(--nf-color-surface-muted); }
+.modes button {
+  min-width: 0; background: transparent; padding: .45rem .8rem; border: 0; border-radius: .49rem;
+  font-size: .82rem; font-weight: 600; color: inherit; cursor: pointer;
+}
+.modes button[aria-pressed=true] { background: var(--nf-color-surface); box-shadow: var(--nf-shadow-card); color: var(--nf-color-primary); }
+.history { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--rule); }
+summary { color: var(--nf-color-primary); font-size: .9rem; font-weight: 600; cursor: pointer; }
+.timeline-list { margin-top: .65rem; max-height: 18rem; overflow: auto; font-size: .83rem; }
+.timeline-labels, .timeline-row {
+  display: grid; grid-template-columns: 1fr 1fr 1fr; align-items: center;
+  gap: .75rem; padding: .55rem .25rem; text-align: end;
+}
+.timeline-labels { position: sticky; top: 0; background: var(--nf-color-surface); font-size: .78rem; }
+.timeline-row { border-top: 1px solid var(--rule); }
+.timeline-labels span:first-child, .timeline-row time { text-align: start; }
+.decrease { color: color-mix(in srgb, var(--nf-color-danger) 76%, var(--nf-color-text)); }
+@supports (grid-template-rows: subgrid) {
+  @container (min-width: 53.01rem) {
+    .groups { row-gap: 0; }
+    .metric-group, .metric-group dl { display: grid; grid-template-rows: subgrid; }
+    .metric-group { grid-row: span 4; }
+    .metric-group dl { grid-row: span 3; }
+  }
+}
+@container (max-width: 53rem) {
+  .groups { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem 2rem; }
+  .metric-group:last-child { grid-column: 1 / -1; padding-top: 1rem; border-top: 1px solid var(--rule); }
+  .metric-group:last-child dl { display: grid; grid-template-columns: .75fr 1.3fr 1fr; gap: 1rem; }
+  .metric-group:last-child dl > div { flex-direction: column; gap: .25rem; padding: 0; border: 0; }
+  .metric-group:last-child dd { max-width: 100%; text-align: start; }
+  .overview > div + div { padding-inline-start: .8rem; }
+}
+@container (max-width: 40rem) {
   .statistics-heading { align-items: stretch; flex-direction: column; }
-  .statistics-entity { min-width: 0; margin-left: 0; }
-  .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .timeline-row { grid-template-columns: 5.5rem minmax(3rem, 1fr) 4.5rem; }
-}
-@media (max-width: 25rem) {
-  .metric-grid { grid-template-columns: 1fr; }
+  .statistics-entity select { flex: 1; width: auto; }
+  .overview { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.1rem 0; }
+  .overview > div:nth-child(odd) { padding-inline-start: 0; border: 0; }
+  .overview > div:nth-child(even) { padding-inline-end: 0; }
+  .groups, .metric-group:last-child dl { display: block; }
+  .metric-group + .metric-group { margin-top: 1.15rem; padding-top: 1.15rem; border-top: 1px solid var(--rule); }
+  .metric-group dl > div, .metric-group:last-child dl > div { flex-direction: row; gap: .75rem; padding-block: .32rem; border: 0; }
+  .metric-group:last-child dd { max-width: 56%; text-align: end; }
+  .timeline-labels, .timeline-row { font-size: .75rem; gap: .45rem; }
 }
 </style>

@@ -7708,6 +7708,14 @@ _PERFUME_HELP = {
 }
 
 _WRITING_ACTIVITY = {
+    'Темп работы': ('Writing pace', 'Ritmo de escritura', 'Schreibtempo', 'Rythme d’écriture', 'Ritmo de escrita'),
+    'Регулярность': ('Consistency', 'Constancia', 'Regelmäßigkeit', 'Régularité', 'Regularidade'),
+    'Рекорды': ('Personal bests', 'Récords', 'Rekorde', 'Records', 'Recordes'),
+    'Объём текста': ('Text length', 'Extensión del texto', 'Textumfang', 'Longueur du texte', 'Tamanho do texto'),
+    'По дням': ('By day', 'Por día', 'Pro Tag', 'Par jour', 'Por dia'),
+    'История по дням': ('Daily history', 'Historial diario', 'Tagesübersicht', 'Historique par jour', 'Histórico diário'),
+    'Предыдущий день': ('Previous day', 'Día anterior', 'Vorheriger Tag', 'Jour précédent', 'Dia anterior'),
+    'Следующий день': ('Next day', 'Día siguiente', 'Nächster Tag', 'Jour suivant', 'Dia seguinte'),
     'Написано сегодня': ('Written today', 'Escrito hoy', 'Heute geschrieben', 'Écrit aujourd’hui', 'Escrito hoje'),
     'Писательская активность': ('Writing activity', 'Actividad de escritura', 'Schreibaktivität', 'Activité d’écriture', 'Atividade de escrita'),
     'Период': ('Period', 'Período', 'Zeitraum', 'Période', 'Período'),
@@ -8475,10 +8483,10 @@ _GAME_GUIDES = {
         "en": """<html><body>
 <h2>Statistics and sharing your progress</h2>
 <p>Click “Written today” above the project list. In “Writing activity”, choose the last 7 or 30 days. Both periods include the current writing day.</p>
-<p>Select a day on the chart to see how many characters you added, deleted and edited. Under “Projects and Stages”, switch between “Full period” and “Selected day”.</p>
+<p>The line shows the total number of changes each day. Click the chart or use the arrows to select a day and see how many characters you added, deleted and edited. Under “Projects and Stages”, switch between “Full period” and “Selected day”.</p>
 <p>“Written today” adds up each project’s positive net growth for the day. “Net change” is the number of characters added minus those deleted. “Total changes” includes additions, deletions and edits that leave the text length unchanged.</p>
-<p>Open a project’s statistics to see the number of entries, total length, averages per active day and per entry, freezes used, best day and weekday, current and longest streaks, time spent and other figures from your saved history.</p>
-<p>For projects with stages, statistics combine the history of all stages.</p>
+<p>Open “Statistics” for a project or stage. The project view combines the history of all its stages. Under “Writing pace”, “Consistency” and “Personal bests”, you can compare averages per active day and per entry, check your streaks and freezes, and find your best day and most productive weekday.</p>
+<p>On the line chart, choose “Text length” to see the total at the end of each day, or “By day” to see how much the text grew or shrank that day. Click the chart or use the arrows to select a date. Expand “Daily history” for exact values by date.</p>
 <p>For a project or stage with a final goal, “Share” creates a 1080 × 1080 PNG card with its name and completion percentage. If the project has a cover, the image uses the project card’s design and the worta logo. A stage card shows both names.</p>
 <p>Use the copy icon to copy the card to the clipboard or the save icon to download the PNG. If the clipboard is unavailable, the app does not download the image automatically. Your manuscript, notes and other data are never sent to a sharing service.</p>
 <p>The unlimited shared project and its sources have no final goal or completion percentage, so a card is unavailable.</p>
@@ -8486,10 +8494,10 @@ _GAME_GUIDES = {
         "es": """<html><body>
 <h2>Estadísticas y publicación del progreso</h2>
 <p>Pulsa «Escrito hoy» encima de la lista de proyectos. En «Actividad de escritura», elige los últimos 7 o 30 días. Ambos períodos incluyen el día de escritura actual.</p>
-<p>Selecciona un día en el gráfico para ver cuántos caracteres añadiste, eliminaste y editaste. En «Proyectos y etapas», alterna entre «Todo el período» y «Día seleccionado».</p>
+<p>La línea muestra el total de cambios de cada día. Pulsa en el gráfico o usa las flechas para elegir un día y ver cuántos caracteres añadiste, eliminaste y editaste. En «Proyectos y etapas», alterna entre «Todo el período» y «Día seleccionado».</p>
 <p>«Escrito hoy» suma los aumentos netos positivos de cada proyecto durante el día. «Cambio neto» resta los caracteres eliminados de los añadidos. «Total de cambios» incluye adiciones, eliminaciones y ediciones que mantienen la longitud del texto.</p>
-<p>Abre las estadísticas de un proyecto para consultar los registros, el volumen total, los promedios por día activo y por registro, las congelaciones usadas, el mejor día y día de la semana, la racha actual y la más larga, el tiempo de trabajo y otros datos del historial.</p>
-<p>En los proyectos con etapas se combina el historial de todas las etapas.</p>
+<p>Abre «Estadísticas» en un proyecto o una etapa. La vista del proyecto combina el historial de todas las etapas. En «Ritmo de escritura», «Constancia» y «Récords» puedes comparar promedios por día activo y por registro, consultar tus rachas y congelaciones e identificar tu mejor día y el día de la semana más productivo.</p>
+<p>En el gráfico de líneas, elige «Extensión del texto» para ver el total al final de cada día o «Por día» para ver cuánto aumentó o disminuyó el texto ese día. Pulsa en el gráfico o usa las flechas para seleccionar una fecha. Despliega «Historial diario» para consultar los valores exactos por fecha.</p>
 <p>En un proyecto o una etapa con objetivo final, «Compartir» crea una tarjeta PNG de 1080 × 1080 con el nombre y el porcentaje completado. Si hay una portada, la imagen reproduce el diseño de la tarjeta del proyecto con el logotipo de worta. La tarjeta de una etapa muestra ambos nombres.</p>
 <p>El icono de copiar envía la tarjeta al portapapeles y el de guardar descarga el PNG. Si el portapapeles no está disponible, la descarga no comienza automáticamente. El manuscrito, las notas y demás datos no se envían a servicios externos.</p>
 <p>El proyecto compartido sin límite y sus fuentes no tienen objetivo final ni porcentaje de finalización, por lo que la tarjeta no está disponible.</p>
@@ -8497,10 +8505,10 @@ _GAME_GUIDES = {
         "de": """<html><body>
 <h2>Statistiken und Fortschritt teilen</h2>
 <p>Klicke oberhalb der Projektliste auf „Heute geschrieben“. Wähle unter „Schreibaktivität“ die letzten 7 oder 30 Tage aus. Beide Zeiträume schließen den aktuellen Schreibtag ein.</p>
-<p>Wähle im Diagramm einen Tag aus, um zu sehen, wie viele Zeichen du hinzugefügt, gelöscht und überarbeitet hast. Wechsle unter „Projekte und Etappen“ zwischen „Gesamter Zeitraum“ und „Ausgewählter Tag“.</p>
+<p>Die Linie zeigt die Gesamtzahl der Änderungen pro Tag. Wähle per Klick ins Diagramm oder mit den Pfeilen einen Tag aus, um zu sehen, wie viele Zeichen du hinzugefügt, gelöscht und überarbeitet hast. Wechsle unter „Projekte und Etappen“ zwischen „Gesamter Zeitraum“ und „Ausgewählter Tag“.</p>
 <p>„Heute geschrieben“ summiert den positiven Nettozuwachs der einzelnen Projekte für diesen Tag. „Nettoänderung“ zieht die gelöschten von den hinzugefügten Zeichen ab. „Änderungen insgesamt“ umfasst Ergänzungen, Löschungen und Überarbeitungen ohne Änderung der Textlänge.</p>
-<p>In der Projektstatistik findest du die Anzahl der Einträge, den Gesamtumfang, Mittelwerte je aktivem Tag und Eintrag, die Anzahl der eingefrorenen Tage, den besten Tag und Wochentag, den aktuellen und längsten Streak, die Arbeitsdauer und weitere Daten aus dem Verlauf.</p>
-<p>Bei Projekten mit Etappen fließt der Verlauf aller Etappen in die Statistik ein.</p>
+<p>Öffne „Statistiken“ für ein Projekt oder eine Etappe. Die Projektansicht fasst den Verlauf aller Etappen zusammen. Unter „Schreibtempo“, „Regelmäßigkeit“ und „Rekorde“ kannst du die Mittelwerte pro aktivem Tag und Eintrag vergleichen, deine Streaks und eingefrorenen Tage prüfen und deinen besten Tag sowie den produktivsten Wochentag sehen.</p>
+<p>Wähle im Liniendiagramm „Textumfang“, um die Gesamtlänge am Ende jedes Tages zu sehen. „Pro Tag“ zeigt, um wie viel der Text an diesem Tag länger oder kürzer wurde. Wähle per Klick ins Diagramm oder mit den Pfeilen ein Datum aus. Klappe die „Tagesübersicht“ auf, um die genauen Werte für jedes Datum zu sehen.</p>
 <p>Bei Projekten oder Etappen mit einem Endziel erstellt „Teilen“ eine PNG-Karte mit 1080 × 1080 Pixeln, Namen und Fortschritt in Prozent. Hat dein Projekt ein Cover, enthält die Grafik das Design der Projektkarte und das worta-Logo. Die Karte einer Etappe zeigt beide Namen.</p>
 <p>Das Kopiersymbol kopiert die Karte in die Zwischenablage. Das Speichersymbol lädt die PNG-Datei herunter. Wenn die Zwischenablage nicht verfügbar ist, startet kein automatischer Download. Manuskript, Notizen und andere Daten werden nicht an externe Dienste gesendet.</p>
 <p>Beim unbegrenzten gemeinsamen Projekt und seinen Quellen gibt es kein Endziel und keinen prozentualen Fortschritt. Deshalb ist dort keine Karte verfügbar.</p>
@@ -8508,10 +8516,10 @@ _GAME_GUIDES = {
         "fr": """<html><body>
 <h2>Statistiques et partage de la progression</h2>
 <p>Cliquez sur « Écrit aujourd’hui » au-dessus de la liste des projets. Dans « Activité d’écriture », choisissez les 7 ou 30 derniers jours. Les deux périodes incluent la journée d’écriture en cours.</p>
-<p>Sélectionnez un jour sur le graphique pour voir le nombre de caractères ajoutés, supprimés et révisés. Dans « Projets et étapes », passez de « Toute la période » à « Jour sélectionné ».</p>
+<p>La courbe indique le total des modifications de chaque jour. Cliquez sur le graphique ou utilisez les flèches pour choisir un jour et voir le nombre de caractères ajoutés, supprimés et révisés. Dans « Projets et étapes », passez de « Toute la période » à « Jour sélectionné ».</p>
 <p>« Écrit aujourd’hui » additionne les gains nets positifs de chaque projet pour la journée. « Variation nette » soustrait les caractères supprimés des caractères ajoutés. « Total des modifications » comprend les ajouts, les suppressions et les révisions qui conservent la longueur du texte.</p>
-<p>Les statistiques d’un projet présentent le nombre d’entrées, le volume total, les moyennes par jour actif et par entrée, les gels utilisés, le meilleur jour et jour de la semaine, la série en cours et la plus longue, la durée de travail et d’autres données de l’historique.</p>
-<p>Les projets avec étapes regroupent l’historique de toutes les étapes.</p>
+<p>Ouvrez « Statistiques » pour un projet ou une étape. La vue du projet regroupe l’historique de toutes les étapes. Les rubriques « Rythme d’écriture », « Régularité » et « Records » permettent de comparer les moyennes par jour actif et par entrée, de vérifier vos séries et vos gels et d’identifier votre meilleure journée et le jour de la semaine le plus productif.</p>
+<p>Sur le graphique, choisissez « Longueur du texte » pour voir le total à la fin de chaque journée ou « Par jour » pour connaître l’augmentation ou la diminution du jour. Cliquez sur la courbe ou utilisez les flèches pour sélectionner une date. Dépliez « Historique par jour » pour consulter les valeurs exactes de chaque date.</p>
 <p>Pour un projet ou une étape avec un objectif final, « Partager » crée une carte PNG de 1080 × 1080 pixels avec le nom et le pourcentage atteint. Si le projet possède une couverture, l’image reprend la présentation de sa carte avec le logo de worta. Pour une étape, les deux noms apparaissent.</p>
 <p>L’icône de copie place la carte dans le presse-papiers. L’icône d’enregistrement télécharge le PNG. Si le presse-papiers est indisponible, le téléchargement ne démarre pas automatiquement. Le manuscrit, les notes et les autres données ne sont pas transmis à des services externes.</p>
 <p>Le projet partagé illimité et ses sources n’ont ni objectif final ni pourcentage de progression. La carte est donc indisponible.</p>
@@ -8519,10 +8527,10 @@ _GAME_GUIDES = {
         "pt_BR": """<html><body>
 <h2>Estatísticas e compartilhamento do progresso</h2>
 <p>Clique em “Escrito hoje” acima da lista de projetos. Em “Atividade de escrita”, escolha os últimos 7 ou 30 dias. Os dois períodos incluem o dia de escrita atual.</p>
-<p>Selecione um dia no gráfico para ver quantos caracteres você adicionou, excluiu e editou. Em “Projetos e etapas”, alterne entre “Período inteiro” e “Dia selecionado”.</p>
+<p>A linha mostra o total de alterações de cada dia. Clique no gráfico ou use as setas para escolher um dia e ver quantos caracteres você adicionou, excluiu e editou. Em “Projetos e etapas”, alterne entre “Período inteiro” e “Dia selecionado”.</p>
 <p>“Escrito hoje” soma os aumentos líquidos positivos de cada projeto no dia. “Variação líquida” subtrai os caracteres excluídos dos adicionados. “Total de alterações” inclui acréscimos, exclusões e edições que mantêm o tamanho do texto.</p>
-<p>Nas estatísticas do projeto, confira o número de registros, o volume total, as médias por dia ativo e por registro, os congelamentos usados, o melhor dia e dia da semana, a sequência atual e a mais longa, a duração do trabalho e outros dados do histórico.</p>
-<p>Nos projetos com etapas, as estatísticas reúnem o histórico de todas as etapas.</p>
+<p>Abra “Estatísticas” em um projeto ou uma etapa. A visão do projeto reúne o histórico de todas as etapas. Em “Ritmo de escrita”, “Regularidade” e “Recordes”, você pode comparar médias por dia ativo e por registro, consultar sequências e congelamentos e identificar seu melhor dia e o dia da semana mais produtivo.</p>
+<p>No gráfico de linhas, escolha “Tamanho do texto” para ver o total ao fim de cada dia ou “Por dia” para ver quanto o texto aumentou ou diminuiu naquele dia. Clique no gráfico ou use as setas para selecionar uma data. Expanda “Histórico diário” para conferir os valores exatos por data.</p>
 <p>Em projetos ou etapas com meta final, “Compartilhar” gera um cartão PNG de 1080 × 1080 com o nome e a porcentagem concluída. Se houver capa, a imagem reproduz o visual do cartão do projeto com o logotipo da worta. O cartão de uma etapa exibe os dois nomes.</p>
 <p>O ícone de copiar envia o cartão para a área de transferência. O ícone de salvar baixa o PNG. Se a área de transferência estiver indisponível, o download não começará automaticamente. O manuscrito, as notas e os outros dados não são enviados a serviços externos.</p>
 <p>O projeto compartilhado ilimitado e suas fontes não têm meta final nem percentual de conclusão. Por isso, o cartão não está disponível.</p>

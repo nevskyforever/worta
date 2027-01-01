@@ -657,7 +657,7 @@ it('opens the same activity chart for the full Web catalog, including edits with
     await view.get('.workspace-summary--today').trigger('click')
     expect(view.get('dialog .stages').text()).toContain('Эпилог')
     expect(view.get('dialog .day-detail').text()).toContain('32 символа')
-    expect(view.findAll('dialog .column')).toHaveLength(7)
+    expect(view.get('dialog polyline').attributes('points')!.split(' ')).toHaveLength(7)
   } finally { view.unmount() }
 })
 
