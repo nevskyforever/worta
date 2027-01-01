@@ -1,8 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { IonIcon, IonSpinner } from '@ionic/vue'
-import { locateOutline, saveOutline } from 'ionicons/icons'
+import {
+  arrowRedoOutline, arrowUndoOutline, checkmarkOutline, createOutline, gitBranchOutline,
+  locateOutline, returnDownForwardOutline, returnUpBackOutline, saveOutline, trashOutline,
+} from 'ionicons/icons'
 
+import { nodeLabels } from '@/content/mobileMap'
 import { apiErrorMessage } from '@/api/client'
 import { useMapViewport } from '@/cloud/workPositions'
 import { isMapViewport, type MapViewport } from '@/search/mapViewport'
@@ -13,6 +17,8 @@ import {
   parseMindMapData,
   parseMindMapEvents,
   type MindMapInitialization,
+  type NodeAction,
+  type NodeControls,
 } from '@/components/notes/mindMapBridge'
 import { useProjectsStore } from '@/stores/projects'
 import { useLocaleStore } from '@/stores/locale'
@@ -21,6 +27,8 @@ import type { JsonObject, MindMapResponse, NotesScope, XMindImportResponse } fro
 const props = defineProps<{
   secureReadOnly?: boolean
   cloud?: boolean
+  mobile?: boolean
+  statusHost?: HTMLElement | null
   map: MindMapResponse
   persist: (data: JsonObject, scope: NotesScope, expectedHeads?: JsonObject, baseline?: JsonObject) => Promise<MindMapResponse>
   importXMind: (file: File, scope: NotesScope) => Promise<XMindImportResponse>
@@ -96,6 +104,45 @@ function initialPayload(): MindMapInitialization {
   }
 }
 
+const controls = ref<NodeControls>()
+const editing = computed(() => props.mobile && !props.map.read_only && controls.value?.editing)
+const keyboardStyle = ref<Record<string, string>>({})
+let layoutFrame = 0
+
+function updateKeyboard() {
+  cancelAnimationFrame(layoutFrame)
+  if (!editing.value) return
+  const visual = window.visualViewport
+  keyboardStyle.value = {
+    top: (visual?.offsetTop ?? 0) + 'px',
+    height: (visual?.height ?? window.innerHeight) + 'px',
+  }
+  layoutFrame = requestAnimationFrame(() => mindMapBridge(frame.value)?.revealInput())
+}
+
+watch(editing, updateKeyboard, { flush: 'post' })
+const nodeButtons = computed(() => {
+  const state = controls.value
+  if (!state) return []
+  const labels = nodeLabels[locale.language]
+  const buttons: [NodeAction, string, string, boolean][] = [
+    state.editing ? ['done', checkmarkOutline, t('Готово'), true] : ['edit', createOutline, t('Изменить'), state.editable],
+    ['child', gitBranchOutline, state.labels.addChild, state.editable && !state.note],
+    ['sibling', returnDownForwardOutline, state.labels.addSibling, state.branch],
+    ['parent', returnUpBackOutline, state.labels.addParent, state.branch && !state.note],
+    ['undo', arrowUndoOutline, labels.undo, true],
+    ['redo', arrowRedoOutline, labels.redo, true],
+    ['remove', trashOutline, state.labels.removeNode, state.branch],
+  ]
+  return buttons
+})
+
+function runAction(action: NodeAction) {
+  mindMapBridge(frame.value)?.nodeAction(action)
+  pollEvents()
+  updateKeyboard()
+}
+
 function stopPolling(): void {
   if (pollTimer !== null) window.clearInterval(pollTimer)
   pollTimer = null
@@ -105,6 +152,7 @@ function iframeLoaded(): void {
   viewportRead?.abort()
   stopPolling()
   ready.value = false
+  controls.value = undefined
   initialized = false
   errorMessage.value = null
   statusMessage.value = t('Загрузка карты…')
@@ -150,6 +198,12 @@ function pollEvents(closing = false): void {
   let payload: string
   try {
     payload = bridge.takeEvents()
+    if (props.mobile && !props.map.read_only && bridge.nodeControls) {
+      const next = bridge.nodeControls()
+      const current = controls.value
+      if (!current || current.editing !== next.editing || current.editable !== next.editable
+        || current.branch !== next.branch || current.note !== next.note) controls.value = next
+    }
   } catch {
     errorMessage.value = t('Связь с редактором карты прервана.')
     stopPolling()
@@ -365,10 +419,17 @@ function onPageHide(event: Event) {
   if (event.type === 'pagehide' || document.visibilityState === 'hidden') pollEvents()
 }
 onMounted(() => {
+  window.visualViewport?.addEventListener('resize', updateKeyboard)
+  window.visualViewport?.addEventListener('scroll', updateKeyboard)
+  window.addEventListener('resize', updateKeyboard)
   window.addEventListener('pagehide', onPageHide)
   document.addEventListener('visibilitychange', onPageHide)
 })
 onBeforeUnmount(() => {
+  window.visualViewport?.removeEventListener('resize', updateKeyboard)
+  window.visualViewport?.removeEventListener('scroll', updateKeyboard)
+  window.removeEventListener('resize', updateKeyboard)
+  cancelAnimationFrame(layoutFrame)
   window.removeEventListener('pagehide', onPageHide)
   document.removeEventListener('visibilitychange', onPageHide)
   // Drain a final pan or zoom even if the next 150 ms poll hasn't run.
@@ -390,13 +451,16 @@ defineExpose({ focusNode, updateNodeNote, removeNodeNote, saveNow, saveBeforeSwi
 </script>
 
 <template>
-  <section class="mindmap-editor" :aria-label="t('Карта проекта')">
+  <section class="mindmap-editor" :class="{ 'mobile-map': mobile, 'editing-node': editing }"
+    :style="editing ? keyboardStyle : undefined" :aria-label="t('Карта проекта')">
     <header class="mindmap-editor__toolbar">
-      <div class="mindmap-editor__status" aria-live="polite">
-        <IonSpinner v-if="saving" name="dots" aria-hidden="true" />
-        <span>{{ statusMessage }}</span>
-      </div>
-      <div class="mindmap-editor__actions">
+      <Teleport :to="statusHost || 'body'" :disabled="!mobile || !statusHost || !!editing">
+        <div class="mindmap-editor__status" aria-live="polite">
+          <IonSpinner v-if="saving" name="dots" aria-hidden="true" />
+          <span>{{ statusMessage }}</span>
+        </div>
+      </Teleport>
+      <div v-show="!editing" class="mindmap-editor__actions">
         <input
           v-if="!cloud" ref="fileInput"
           class="mindmap-editor__file-input"
@@ -463,6 +527,14 @@ defineExpose({ focusNode, updateNodeNote, removeNodeNote, saveNow, saveBeforeSwi
       referrerpolicy="no-referrer"
       @load="iframeLoaded"
     />
+    <div v-if="mobile && !map.read_only && controls" class="node-controls" role="group" :aria-label="t('Редактор карты')">
+      <button v-for="[action, icon, label, enabled] in nodeButtons" :key="action"
+        type="button" :class="action" :title="label" :aria-label="label" :disabled="!enabled"
+        @pointerdown.prevent @mousedown.prevent @click="runAction(action)">
+        <IonIcon :icon="icon" aria-hidden="true" />
+        <span>{{ nodeLabels[locale.language][action] }}</span>
+      </button>
+    </div>
   </section>
 </template>
 
@@ -550,4 +622,42 @@ defineExpose({ focusNode, updateNodeNote, removeNodeNote, saveNow, saveBeforeSwi
     min-height: calc(100dvh - 20rem);
   }
 }
+.mobile-map { overflow: clip; }
+.mobile-map.editing-node {
+  position: fixed;
+  inset-inline: 0;
+  z-index: 1100;
+  border-radius: 0;
+  padding-top: env(safe-area-inset-top);
+  box-sizing: border-box;
+}
+
+.node-controls {
+  position: sticky;
+  bottom: 0;
+  background: var(--nf-color-surface);
+  flex: none;
+  display: flex;
+  overflow-x: auto;
+  touch-action: pan-x;
+  padding: 2px max(2px, env(safe-area-inset-right)) 2px max(2px, env(safe-area-inset-left));
+  border-top: 1px solid var(--nf-color-border);
+}
+
+.editing-node .node-controls { padding-bottom: max(2px, env(safe-area-inset-bottom)); }
+.node-controls button {
+  display: grid;
+  place-items: center;
+  flex: 1 0 44px;
+  min-height: 48px;
+  padding: 4px 3px;
+  gap: 2px;
+  background: transparent;
+  color: var(--nf-color-primary);
+  font-size: 1.3rem;
+}
+.node-controls span { font-size: .65rem; line-height: 1.15; }
+.node-controls .remove { color: var(--nf-color-danger); }
+.node-controls .done { background: var(--nf-color-primary-soft); border-radius: .6rem; }
+.node-controls button:disabled { opacity: .35; }
 </style>

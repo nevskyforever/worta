@@ -1,3 +1,4 @@
+import { webHelp } from '@/content/mobileMap'
 import { apiRequest } from './client'
 import { currentPlatform } from '@/platform/runtime'
 import { desktopCloudEnabled } from '@/platform/desktopCloud'
@@ -31,7 +32,7 @@ export const contentApi = {
       if (signal?.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'))
       return bundledHelp(language).then(desktopHelp)
     }
-    if (currentPlatform() === 'web') return bundledHelp(language)
+    if (currentPlatform() === 'web') return bundledHelp(language).then(sections => webHelp(sections, language))
     const params = new URLSearchParams({ language })
     return apiRequest<HelpSection[]>(`/api/content/help?${params.toString()}`, { signal })
   },

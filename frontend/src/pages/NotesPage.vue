@@ -11,6 +11,7 @@ import {
   searchOutline,
 } from 'ionicons/icons'
 
+import { phoneLayout, useLayoutQuery } from '@/composables/useLayoutQuery'
 import MindMapEditor from '@/components/notes/MindMapEditor.vue'
 import NoteCard from '@/components/notes/NoteCard.vue'
 import NoteEditorDialog from '@/components/notes/NoteEditorDialog.vue'
@@ -68,6 +69,9 @@ const editingNote = ref<ProjectNote | null>(null)
 const editingMatch = ref<string>()
 const editorClosing = ref(false)
 const pendingFocusNode = ref<string | null>(null)
+const touchLayout = useLayoutQuery(phoneLayout + ', (any-pointer: coarse)')
+const mobileMap = computed(() => !!props.cloud && touchLayout.value && activeView.value === 'mindmap')
+const mapStatus = ref<HTMLElement | null>(null)
 const mindMapEditor = ref<InstanceType<typeof MindMapEditor> | null>(null)
 const searchResource = inject(searchResourceKey, null)
 const notesGrid = ref<HTMLElement | null>(null)
@@ -307,6 +311,7 @@ onBeforeUnmount(workspace.invalidate)
   <component :is="cloud ? 'div' : IonPage">
     <component :is="cloud ? 'div' : IonContent" :fullscreen="true" class="notes-content">
       <main class="notes-workspace" :class="{ 'notes-workspace--map': activeView === 'mindmap' }">
+        <div v-if="mobileMap" ref="mapStatus" class="map-status" />
         <button v-if="cloud" type="button" class="notes-back-link" @click="leaveWorkspace">
           <IonIcon :icon="arrowBackOutline" aria-hidden="true" />
           {{ cloud.fromHub ? t('Вернуться к списку проектов') : t('Вернуться к проекту') }}
@@ -465,6 +470,8 @@ onBeforeUnmount(workspace.invalidate)
             ref="mindMapEditor"
             :map="workspace.mindMap.value"
             :cloud="!!cloud"
+            :mobile="mobileMap"
+            :status-host="mapStatus"
             :secure-read-only="!!cloud && workspace.mindMap.value.read_only"
             @changed="cloud?.changed($event)"
             :persist="workspace.saveMindMap"
@@ -580,6 +587,20 @@ button.notes-back-link { background: transparent; border: 0; font-size: inherit;
 .notes-workspace--map .workspace-tabs {
   margin: var(--nf-space-3) 0;
 }
+
+.map-status {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--nf-color-surface);
+  padding: .35rem .5rem;
+}
+
+.notes-workspace--map:has(.map-status) { height: auto; }
+.notes-workspace--map:has(.map-status) .notes-back-link { margin-bottom: 0; }
+.notes-workspace--map:has(.map-status) .notes-header { gap: .35rem; }
+.notes-workspace--map:has(.map-status) .notes-header p { display: none; }
+.notes-workspace--map:has(.map-status) .mindmap-panel { height: max(21rem, 100dvh - 19rem); flex: none; }
 
 .mindmap-panel {
   min-width: 0;

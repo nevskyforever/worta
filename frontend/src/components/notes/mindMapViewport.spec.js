@@ -171,3 +171,60 @@ it('does not let a delayed saved position override navigation or user input', ()
   expect(event.viewport).toEqual(bridge.getViewport())
   expect(JSON.parse(event.payload)).not.toHaveProperty('viewport')
 })
+
+it('edits and extends the selected branch with touch commands and can undo deletion', () => {
+  initialize()
+  bridge.focusNode('other')
+  expect(bridge.nodeControls()).toMatchObject({ editable: true, branch: true })
+  bridge.nodeAction('edit')
+  const input = document.querySelector('#input-box')
+  // jsdom does not focus a contenteditable selection or calculate innerText.
+  input.tabIndex = 0
+  input.focus()
+  input.innerText = 'Renamed'
+  bridge.nodeAction('child')
+  expect(bridge.nodeControls().editing).toBe(true)
+  const finish = () => {
+    const box = document.querySelector('#input-box')
+    box.tabIndex = 0
+    box.focus()
+    bridge.nodeAction('done')
+  }
+  finish()
+  const branch = () => JSON.parse(bridge.getDataString(false)).nodeData.children.find(node => node.id === 'other')
+  expect(branch().topic).toBe('Renamed')
+  expect(branch().children).toHaveLength(1)
+  bridge.nodeAction('sibling')
+  finish()
+  expect(branch().children).toHaveLength(2)
+  bridge.nodeAction('remove')
+  expect(branch().children).toHaveLength(1)
+  bridge.nodeAction('undo')
+  expect(branch().children).toHaveLength(2)
+  bridge.nodeAction('redo')
+  expect(branch().children).toHaveLength(1)
+  const child = branch().children[0]
+  bridge.focusNode(child.id)
+  bridge.nodeAction('parent')
+  finish()
+  expect(branch().children[0].children[0].id).toBe(child.id)
+  expect(JSON.parse(bridge.takeEvents()).some(event => event.type === 'save')).toBe(true)
+})
+
+it('protects the root, read-only maps and locked branches from touch mutations', () => {
+  const initial = initialize(true)
+  bridge.focusNode('other')
+  for (const action of ['child', 'edit', 'sibling', 'remove']) bridge.nodeAction(action)
+  expect(bridge.getDataString()).toBe(initial)
+  const data = structuredClone(map)
+  data.nodeData.children[1].nfprogressReadOnly = true
+  bridge.initialize({ data, locale: 'ru', trackViewport: true, detachBranchLabel: 'Detach', attachBranchLabel: 'Attach' })
+  const before = bridge.getDataString()
+  bridge.focusNode('root')
+  expect(bridge.nodeControls().branch).toBe(false)
+  for (const action of ['parent', 'sibling', 'remove']) bridge.nodeAction(action)
+  bridge.focusNode('other')
+  expect(bridge.nodeControls().editable).toBe(false)
+  for (const action of ['child', 'edit', 'remove']) bridge.nodeAction(action)
+  expect(bridge.getDataString()).toBe(before)
+})

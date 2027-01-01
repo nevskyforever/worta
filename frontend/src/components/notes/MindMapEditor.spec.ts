@@ -292,3 +292,47 @@ it('keeps a rejected autosave visible when the tab switch flushed the same edit'
     wrapper.unmount()
   }
 })
+
+it('keeps mobile status at the top and fits node editing to the visible keyboard viewport', async () => {
+  vi.useFakeTimers()
+  const visual = Object.assign(new EventTarget(), { height: 410, offsetTop: 16 })
+  vi.stubGlobal('visualViewport', visual)
+  const statusHost = document.createElement('div')
+  const map = mindMapFixture()
+  const wrapper = mount(MindMapEditor, {
+    props: { map, cloud: true, mobile: true, statusHost, persist: vi.fn(), importXMind: vi.fn() },
+    global: { plugins: [createPinia()], stubs: { IonIcon: true, IonSpinner: true } },
+  })
+  try {
+    const frame = wrapper.get('iframe')
+    const events = [{ type: 'ready' }, { type: 'changed' }]
+    let editing = false
+    const bridge = {
+      initialize: vi.fn(), getDataString: () => JSON.stringify(map.data),
+      takeEvents: () => JSON.stringify(events.splice(0)),
+      nodeControls: () => ({ editable: true, branch: false, editing, labels: {} }),
+      nodeAction: vi.fn((action: string) => { editing = action === 'edit' }),
+      revealInput: vi.fn(),
+    }
+    Object.defineProperty(frame.element, 'contentWindow', { configurable: true, value: {
+      nfprogressMindMap: bridge, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    } })
+    await frame.trigger('load')
+    expect(statusHost.textContent).toContain('несохранённые')
+    expect(wrapper.get('.node-controls .remove').attributes('disabled')).toBeDefined()
+    await wrapper.get('.node-controls .edit').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.editing-node').attributes('style')).toContain('height: 410px')
+    expect(wrapper.get('.mindmap-editor__status').text()).toContain('несохранённые')
+    visual.height = 320
+    visual.dispatchEvent(new Event('resize'))
+    await vi.advanceTimersByTimeAsync(20)
+    expect(wrapper.get('.editing-node').attributes('style')).toContain('height: 320px')
+    expect(bridge.revealInput).toHaveBeenCalled()
+    await wrapper.get('.node-controls .done').trigger('click')
+    expect(wrapper.find('.editing-node').exists()).toBe(false)
+    expect(statusHost.textContent).toContain('несохранённые')
+    await wrapper.setProps({ map: { ...map, read_only: true } })
+    expect(wrapper.find('.node-controls').exists()).toBe(false)
+  } finally { wrapper.unmount(); vi.unstubAllGlobals(); vi.useRealTimers() }
+})

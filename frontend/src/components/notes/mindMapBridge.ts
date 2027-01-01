@@ -39,7 +39,20 @@ export interface MindMapInitialization {
   rootTopic: string
 }
 
+export type NodeAction = 'edit' | 'done' | 'child' | 'sibling' | 'parent' | 'remove' | 'undo' | 'redo'
+
+export interface NodeControls {
+  editing: boolean
+  editable: boolean
+  branch: boolean
+  note: boolean
+  labels: Record<'addChild' | 'addSibling' | 'addParent' | 'removeNode', string>
+}
+
 export interface MindMapBridgeApi {
+  nodeControls(): NodeControls
+  nodeAction(action: NodeAction): void
+  revealInput(): void
   initialize(payload: MindMapInitialization): void
   getDataString(finishEditing?: boolean): string | null
   addFloatingItem(kind: 'node' | 'note'): JsonValue
