@@ -457,6 +457,10 @@ a {
     box-shadow: var(--nf-shadow-card);
   }
 
+  &:not(.app-shell--bottom) {
+    --map-menu-offset: var(--nf-sidebar-width);
+  }
+
   &:not(:has(.notes-workspace--menu)) :is(.sidebar, .mobile-navigation) {
     display: none;
   }
@@ -464,10 +468,6 @@ a {
 
 body:has(.notes-workspace--map:not(.notes-workspace--menu)) .notification-center__trigger {
   display: none;
-}
-
-body:has(.notes-workspace--menu) .notification-center__trigger {
-  right: calc(max(1rem, env(safe-area-inset-right)) + 3.75rem);
 }
 
 html[data-motion='reduced'] *,

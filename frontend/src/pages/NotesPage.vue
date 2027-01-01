@@ -321,38 +321,47 @@ onBeforeUnmount(workspace.invalidate)
   <component :is="cloud ? 'div' : IonPage" :class="{ 'notes-page--map': mapOpen }">
     <component :is="cloud ? 'div' : IonContent" :fullscreen="true" class="notes-content">
       <main class="notes-workspace" :class="{ 'notes-workspace--map': mapOpen, 'notes-workspace--menu': menuOpen }">
-        <div class="notes-location" :inert="menuOpen">
-          <button v-if="cloud" type="button" class="notes-back-link" :aria-label="backLabel" :title="backLabel" @click="leaveWorkspace">
-            <IonIcon :icon="arrowBackOutline" aria-hidden="true" />
-            <span v-if="!mapOpen">{{ backLabel }}</span>
-          </button>
-          <RouterLink v-else
-            class="notes-back-link"
-            :to="route.meta?.resourceHub ? { name: String(route.meta.resourceHub) } : { name: 'project-detail', params: { projectId } }"
-            :aria-label="backLabel"
-            :title="backLabel"
+        <div class="notes-navigation">
+          <button
+            v-if="mapOpen" type="button" class="map-menu-toggle"
+            :aria-label="menuLabel" :title="menuLabel" :aria-expanded="menuOpen"
+            @click="menuOpen = !menuOpen"
           >
-            <IonIcon :icon="arrowBackOutline" aria-hidden="true" />
-            <span v-if="!mapOpen">{{ backLabel }}</span>
-          </RouterLink>
+            <IonIcon :icon="menuOpen ? closeOutline : menuOutline" aria-hidden="true" />
+          </button>
+          <div class="notes-location" :inert="menuOpen">
+            <button v-if="cloud" type="button" class="notes-back-link" :aria-label="backLabel" :title="backLabel" @click="leaveWorkspace">
+              <IonIcon :icon="arrowBackOutline" aria-hidden="true" />
+              <span v-if="!mapOpen">{{ backLabel }}</span>
+            </button>
+            <RouterLink v-else
+              class="notes-back-link"
+              :to="route.meta?.resourceHub ? { name: String(route.meta.resourceHub) } : { name: 'project-detail', params: { projectId } }"
+              :aria-label="backLabel"
+              :title="backLabel"
+            >
+              <IonIcon :icon="arrowBackOutline" aria-hidden="true" />
+              <span v-if="!mapOpen">{{ backLabel }}</span>
+            </RouterLink>
 
-          <header class="notes-header">
-            <div>
-              <p v-if="!mapOpen">{{ t('Рабочее пространство') }}</p>
-              <h1 :title="workspace.mindMap.value?.name">
-                {{ mapOpen && stageId ? t('Карта проекта') : workspace.mindMap.value?.name || cloud?.name.value || t('Заметки проекта') }}
-              </h1>
-            </div>
-            <label v-if="workspace.context.value.hasStages" class="stage-picker">
-              <span :class="{ 'visually-hidden': mapOpen }">{{ t('Область заметок') }}</span>
-              <select :value="stageId ?? ''" @change="selectStage">
-                <option value="">{{ t('Весь проект') }}</option>
-                <option v-for="stage in workspace.context.value.stages" :key="stage.id" :value="stage.id">
-                  {{ stage.name }}
-                </option>
-              </select>
-            </label>
-          </header>
+            <header class="notes-header">
+              <div>
+                <p v-if="!mapOpen">{{ t('Рабочее пространство') }}</p>
+                <h1 :title="workspace.mindMap.value?.name">
+                  {{ mapOpen && stageId ? t('Карта проекта') : workspace.mindMap.value?.name || cloud?.name.value || t('Заметки проекта') }}
+                </h1>
+              </div>
+              <label v-if="workspace.context.value.hasStages" class="stage-picker">
+                <span :class="{ 'visually-hidden': mapOpen }">{{ t('Область заметок') }}</span>
+                <select :value="stageId ?? ''" @change="selectStage">
+                  <option value="">{{ t('Весь проект') }}</option>
+                  <option v-for="stage in workspace.context.value.stages" :key="stage.id" :value="stage.id">
+                    {{ stage.name }}
+                  </option>
+                </select>
+              </label>
+            </header>
+          </div>
         </div>
 
         <div class="workspace-tabs" :inert="menuOpen" :role="mapOpen ? 'group' : 'tablist'" :aria-label="t('Заметки и карта')">
@@ -501,13 +510,6 @@ onBeforeUnmount(workspace.invalidate)
         </section>
 
         <div v-if="menuOpen" class="map-menu-backdrop" aria-hidden="true" @click="menuOpen = false" />
-        <button
-          v-if="mapOpen" type="button" class="map-menu-toggle"
-          :aria-label="menuLabel" :title="menuLabel" :aria-expanded="menuOpen"
-          @click="menuOpen = !menuOpen"
-        >
-          <IonIcon :icon="menuOpen ? closeOutline : menuOutline" aria-hidden="true" />
-        </button>
       </main>
     </component>
 
@@ -538,7 +540,7 @@ onBeforeUnmount(workspace.invalidate)
 }
 div.notes-page--map { min-height: 0; height: var(--map-height, 100dvh); }
 .notes-page--map .notes-content { height: 100%; }
-.notes-location { display: contents; }
+.notes-navigation, .notes-location { display: contents; }
 .notes-content {
   --background: var(--nf-color-canvas);
 }
@@ -786,7 +788,7 @@ button.notes-back-link { background: transparent; border: 0; font-size: inherit;
   position: relative;
   isolation: isolate;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-content: start;
   align-items: center;
   gap: var(--nf-space-2);
@@ -798,6 +800,14 @@ button.notes-back-link { background: transparent; border: 0; font-size: inherit;
 }
 
 .notes-workspace--map .mindmap-panel { display: contents; }
+
+.notes-workspace--map .notes-navigation {
+  display: flex;
+  gap: inherit;
+  min-width: 0;
+  width: fit-content;
+  max-width: 100%;
+}
 
 .notes-workspace--map .notes-location,
 .notes-workspace--map .workspace-tabs,
@@ -836,6 +846,7 @@ button.notes-back-link { background: transparent; border: 0; font-size: inherit;
 
 .map-menu-toggle {
   display: var(--map-menu-display, none);
+  flex: none;
   width: 3.25rem;
   height: 3.25rem;
 }
@@ -848,7 +859,11 @@ button.notes-back-link { background: transparent; border: 0; font-size: inherit;
   border: none;
 }
 
-.map-menu-toggle[aria-expanded=true] { z-index: 2; }
+.map-menu-toggle[aria-expanded=true] {
+  z-index: 2;
+  transform: translateX(var(--map-menu-offset, 0px));
+}
+.notes-workspace--menu .notes-location,
 .notes-workspace--menu .workspace-tabs,
 .notes-workspace--menu :deep(.mindmap-editor__actions) { visibility: hidden; }
 
@@ -904,6 +919,7 @@ button.notes-back-link { background: transparent; border: 0; font-size: inherit;
 }
 
 @media (min-width: 48rem) {
-  .notes-workspace--map .notes-location { max-width: min(18rem, 50vw - 8rem); }
+  /* Keep the menu and project title clear of the centered map tools. */
+  .notes-workspace--map .notes-navigation { max-width: calc(50vw - 8rem); }
 }
 </style>
