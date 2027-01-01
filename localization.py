@@ -435,17 +435,18 @@ TRANSLATION_OVERRIDES = {
 <h2>Maps of projects and sources</h2>
 <p>Select “Maps” on the project or stage card to open its mind map. In the “Maps” section, you can open a project map in the same window or a separate one. When you first open a map, its root node takes the name of the project or stage.</p>
 <ul>
+<li>The map fills the window, with floating controls and colors that follow the worta theme. Open the app menu at the top left. The back arrow returns to the stage, project, or project list.</li>
 <li>Double-click the node or press Space to change the text. Tab adds a child node, Enter adds an adjacent node, Delete deletes the selected node.</li>
 <li>“Free node” is a first-level node outside the automatic layout; his kids look like second tier. It has shortcuts, menus, links and “Description”. Using the menu or dragging, you can detach a regular branch with all children or attach a free one to a map node. Note supports editing, deleting, links and Tab to new note nearby.</li>
-<li>Nodes can be dragged. The context menu adds, links, moves, and groups nodes, and the built-in panel controls zoom and centering.</li>
+<li>Nodes can be dragged. The context menu adds, links, moves, and groups nodes, and the bottom toolbar controls zoom and centering.</li>
 <li>The focus mode button on the bottom panel shows the selected first level branch separately. Pressing again returns the shared map.</li>
 <li>The search icon in the top bar or Ctrl+F (Command+F on macOS) searches regular and free nodes and notes. Select a result to expand the branch you want, highlighting the item, and displaying it in the center of the map.</li>
-<li>Maps save automatically or when you click “Save map”.</li>
-<li>The Export button saves the current map as PNG, SVG or JSON. PNG and SVG are suitable for viewing and sharing, while JSON stores the editable map structure.</li>
-<li>In the Edit Project with Sources window, you can enable “Merge source maps into a project map.” Then each source is shown in the general map as a separate first-level branch under its current name.</li>
+<li>Maps save automatically. To save manually, click “Save map” at the top. Check the save status at the bottom.</li>
+<li>In Desktop, click the paperclip icon to import an XMind file. If it contains several sheets, select one. Importing replaces the current map structure.</li>
+<li>Enable the option to combine stage maps in the project settings. Each stage or source appears as a separate first-level branch under its own name.</li>
 <li>The contents of branches are synchronized in both directions: changes in the shared map are saved in individual source maps, and changes in an individual map appear the next time the shared map is opened. The project's own nodes are retained.</li>
 <li>Renaming, adding, deleting and reordering sources are automatically reflected in the overall map. Disabling merge only hides merged branches and does not remove source maps.</li>
-<li>A ✅ marks a completed stage on the combined map. Its own map and its branch on the combined map are read-only. If the stage has no saved map, selecting “Maps” displays a message. On the combined map, this message appears in the status bar. Completed project maps are also read-only.</li>
+<li>A ✅ marks a completed stage. Its branch and map are read-only, as is the map of a completed project. If the stage has no saved map, selecting “Maps” displays a message. On the combined map, click the “i” at the bottom to see details.</li>
 <li>When you delete a project or source, its map is also deleted. When converting a project with sources to a regular project, the maps of the deleted sources are not merged with the parent map.</li>
 </ul>
 <p>Maps work offline in Desktop. Web needs a server connection to load and save maps.</p>
@@ -859,17 +860,18 @@ TRANSLATION_OVERRIDES = {
 <h2>Mapas de proyectos y fuentes.</h2>
 <p>Pulsa «Mapas» en la tarjeta del proyecto o de la etapa para abrir su mapa mental. En la sección «Mapas» puedes abrir el mapa del proyecto en la misma ventana o en otra. La primera vez que abras el mapa, el nodo raíz tomará el nombre del proyecto o de la etapa.</p>
 <ul>
+<li>El mapa ocupa toda la ventana, con controles flotantes y colores que se adaptan al tema de worta. El menú de la aplicación se abre arriba a la izquierda. La flecha vuelve a la etapa, al proyecto o a la lista de proyectos.</li>
 <li>Haga doble clic en el nodo o presione la barra espaciadora para cambiar el texto. Tab agrega un nodo secundario, Enter agrega un nodo adyacente, Eliminar elimina el nodo seleccionado.</li>
 <li>“Nodo libre” es un nodo de primer nivel fuera del diseño automático; Sus hijos parecen de segunda categoría. Tiene accesos directos, menús, enlaces y “Descripción”. Usando el menú o arrastrando, puede separar una rama normal con todos los hijos o adjuntar una libre a un nodo del mapa. Note admite edición, eliminación, enlaces y tabulación a una nueva nota cercana.</li>
-<li>Los nodos se pueden arrastrar. El menú contextual agrega, vincula, mueve y agrupa nodos, y el panel integrado controla el zoom y el centrado.</li>
+<li>Los nodos se pueden arrastrar. El menú contextual agrega, vincula, mueve y agrupa nodos, y la barra inferior controla el zoom y el centrado.</li>
 <li>El botón de modo de enfoque en el panel inferior muestra la rama de primer nivel seleccionada por separado. Al presionar nuevamente se regresa al mapa compartido.</li>
 <li>El icono de búsqueda en la barra superior o Ctrl+F (Comando+F en macOS) busca nodos y notas normales y libres. Seleccione un resultado para expandir la rama que desea, resaltando el elemento y mostrándolo en el centro del mapa.</li>
-<li>Los mapas se guardan automáticamente o al pulsar «Guardar mapa».</li>
-<li>El botón Exportar guarda el mapa actual como PNG, SVG o JSON. PNG y SVG son adecuados para ver y compartir, mientras que JSON almacena la estructura del mapa editable.</li>
-<li>En la ventana Editar proyecto con fuentes, puede habilitar "Combinar mapas de origen en un mapa de proyecto". Luego, cada fuente se muestra en el mapa general como una rama separada de primer nivel con su nombre actual.</li>
+<li>El mapa se guarda automáticamente. Para guardarlo manualmente, pulsa «Guardar mapa» arriba. El estado del guardado aparece abajo.</li>
+<li>En Desktop, pulsa el icono del clip para importar un archivo XMind. Si contiene varias hojas, elige una. La importación sustituye la estructura actual del mapa.</li>
+<li>Activa la combinación de mapas de etapas en los ajustes del proyecto. Cada etapa o fuente aparece con su nombre en una rama de primer nivel del mapa combinado.</li>
 <li>El contenido de las ramas se sincroniza en ambas direcciones: los cambios en el mapa compartido se guardan en mapas de origen individuales y los cambios en un mapa individual aparecen la próxima vez que se abre el mapa compartido. Se conservan los nodos propios del proyecto.</li>
 <li>Cambiar el nombre, agregar, eliminar y reordenar fuentes se reflejan automáticamente en el mapa general. Deshabilitar la combinación solo oculta las ramas fusionadas y no elimina los mapas de origen.</li>
-<li>El símbolo ✅ indica que la etapa se ha completado en el mapa combinado. El mapa de la etapa y su rama en el mapa combinado son de solo lectura. Si no hay un mapa guardado de la etapa, al pulsar «Mapas» aparecerá un mensaje. En el mapa combinado, el mensaje aparece en la barra de estado. El mapa de un proyecto completado también es de solo lectura.</li>
+<li>El símbolo ✅ indica una etapa completada. Su rama y su mapa son de solo lectura, al igual que el mapa de un proyecto completado. Si la etapa no tiene un mapa guardado, al pulsar «Mapas» aparecerá un mensaje. En el mapa combinado, pulsa la «i» de abajo para ver los detalles.</li>
 <li>Cuando eliminas un proyecto o fuente, su mapa también se elimina. Al convertir un proyecto con fuentes en un proyecto normal, los mapas de las fuentes eliminadas no se fusionan con el mapa principal.</li>
 </ul>
 <p>En Desktop los mapas funcionan sin conexión. En Web se necesita conexión al servidor para cargar y guardar mapas.</p>
@@ -1284,17 +1286,18 @@ TRANSLATION_OVERRIDES = {
 <h2>Karten von Projekten und Quellen</h2>
 <p>Wähle auf der Projekt- oder Etappenkarte „Karten“, um die Mindmap zu öffnen. Im Bereich „Karten“ kannst du die Projektkarte im selben oder in einem separaten Fenster öffnen. Beim ersten Öffnen erhält der Wurzelknoten den Namen des Projekts oder der Etappe.</p>
 <ul>
+<li>Die Karte füllt das Fenster aus. Die Bedienelemente schweben darüber. Die Farben richten sich nach dem Design von worta. Oben links öffnest du das App-Menü. Der Pfeil führt zur Etappe, zum Projekt oder zur Projektliste zurück.</li>
 <li>Doppelklicken Sie auf den Knoten oder drücken Sie die Leertaste, um den Text zu ändern. Mit der Tab-Taste wird ein untergeordneter Knoten hinzugefügt, mit der Eingabetaste wird ein benachbarter Knoten hinzugefügt, mit „Löschen“ wird der ausgewählte Knoten gelöscht.</li>
 <li>„Freier Knoten“ ist ein Knoten der ersten Ebene außerhalb des automatischen Layouts; Seine Kinder sehen aus wie Zweitklassiger. Es verfügt über Verknüpfungen, Menüs, Links und eine „Beschreibung“. Über das Menü oder durch Ziehen können Sie einen regulären Zweig mit allen untergeordneten Zweigen lösen oder einen freien Zweig an einen Kartenknoten anhängen. Notiz unterstützt das Bearbeiten, Löschen, Verknüpfen und Tabulatortaste, um eine neue Notiz in der Nähe zu erstellen.</li>
-<li>Knoten können gezogen werden. Das Kontextmenü fügt Knoten hinzu, verknüpft sie, verschiebt sie und gruppiert sie. Das integrierte Bedienfeld steuert Zoom und Zentrierung.</li>
+<li>Knoten können gezogen werden. Das Kontextmenü fügt Knoten hinzu, verknüpft sie, verschiebt sie und gruppiert sie. Die untere Leiste steuert Zoom und Zentrierung.</li>
 <li>Die Fokusmodus-Schaltfläche im unteren Bereich zeigt den ausgewählten Zweig der ersten Ebene separat an. Durch erneutes Drücken kehren Sie zur freigegebenen Karte zurück.</li>
 <li>Das Suchsymbol in der oberen Leiste oder Strg+F (Befehl+F unter macOS) durchsucht reguläre und freie Knoten und Notizen. Wählen Sie ein Ergebnis aus, um den gewünschten Zweig zu erweitern, das Element hervorzuheben und es in der Mitte der Karte anzuzeigen.</li>
-<li>Karten werden automatisch oder per Klick auf „Karte speichern“ gespeichert.</li>
-<li>Die Schaltfläche „Exportieren“ speichert die aktuelle Karte als PNG, SVG oder JSON. PNG und SVG eignen sich zum Anzeigen und Teilen, während JSON die bearbeitbare Kartenstruktur speichert.</li>
-<li>Im Fenster „Projekt mit Quellen bearbeiten“ können Sie „Quellkarten in eine Projektkarte zusammenführen“ aktivieren. Anschließend wird jede Quelle in der Übersichtskarte als separater Zweig der ersten Ebene unter ihrem aktuellen Namen angezeigt.</li>
+<li>Die Karte wird automatisch gespeichert. Zum manuellen Speichern wähle oben „Karte speichern“. Unten siehst du den Speicherstatus.</li>
+<li>In Desktop kannst du über die Büroklammer eine XMind-Datei importieren. Enthält sie mehrere Blätter, wähle eines aus. Der Import ersetzt die aktuelle Kartenstruktur.</li>
+<li>Aktiviere in den Projekteinstellungen das Zusammenführen der Etappenkarten. Jede Etappe oder Quelle erscheint mit ihrem Namen als eigener Zweig der ersten Ebene auf der gemeinsamen Karte.</li>
 <li>Der Inhalt von Zweigen wird in beide Richtungen synchronisiert: Änderungen in der freigegebenen Karte werden in einzelnen Quellkarten gespeichert und Änderungen in einer einzelnen Karte werden angezeigt, wenn die freigegebene Karte das nächste Mal geöffnet wird. Die projekteigenen Knoten bleiben erhalten.</li>
 <li>Das Umbenennen, Hinzufügen, Löschen und Neuanordnen von Quellen wird automatisch in der Gesamtkarte widergespiegelt. Durch das Deaktivieren der Zusammenführung werden nur zusammengeführte Zweige ausgeblendet und Quellzuordnungen nicht entfernt.</li>
-<li>Eine abgeschlossene Etappe ist auf der gemeinsamen Karte mit ✅ markiert. Ihre Karte und ihr Zweig auf der gemeinsamen Karte sind schreibgeschützt. Ist für die Etappe keine Karte gespeichert, erscheint beim Klick auf „Karten“ ein Hinweis. Auf der gemeinsamen Karte erscheint er in der Statusleiste. Die Karte eines abgeschlossenen Projekts ist ebenfalls schreibgeschützt.</li>
+<li>Ein ✅ kennzeichnet eine abgeschlossene Etappe. Ihr Zweig und ihre Karte sind ebenso schreibgeschützt wie die Karte eines abgeschlossenen Projekts. Ist für die Etappe keine Karte gespeichert, erscheint beim Klick auf „Karten“ ein Hinweis. Klicke auf der gemeinsamen Karte unten auf das „i“, um die Hinweise zu lesen.</li>
 <li>Wenn Sie ein Projekt oder eine Quelle löschen, wird auch die zugehörige Karte gelöscht. Beim Konvertieren eines Projekts mit Quellen in ein reguläres Projekt werden die Karten der gelöschten Quellen nicht mit der übergeordneten Karte zusammengeführt.</li>
 </ul>
 <p>In Desktop sind Karten offline verfügbar. Web benötigt zum Laden und Speichern von Karten eine Verbindung zum Server.</p>
@@ -1710,17 +1713,18 @@ TRANSLATION_OVERRIDES = {
 <h2>Cartes des projets et des sources</h2>
 <p>Cliquez sur « Cartes » sur la fiche du projet ou de l’étape pour ouvrir sa carte mentale. Dans la rubrique « Cartes », vous pouvez ouvrir la carte du projet dans la même fenêtre ou dans une fenêtre séparée. À la première ouverture, le nœud racine prend le nom du projet ou de l’étape.</p>
 <ul>
+<li>La carte occupe toute la fenêtre. Les commandes flottent au-dessus et les couleurs suivent le thème de worta. Ouvrez le menu de l’application en haut à gauche. La flèche ramène à l’étape, au projet ou à la liste des projets.</li>
 <li>Double-cliquez sur le nœud ou appuyez sur Espace pour modifier le texte. Tab ajoute un nœud enfant, Enter ajoute un nœud adjacent, Supprimer supprime le nœud sélectionné.</li>
 <li>« Nœud libre » est un nœud de premier niveau en dehors de la disposition automatique ; ses enfants ressemblent à du deuxième niveau. Il contient des raccourcis, des menus, des liens et une « Description ». En utilisant le menu ou en faisant glisser, vous pouvez détacher une branche régulière avec tous les enfants ou en attacher une gratuite à un nœud de la carte. Note prend en charge l'édition, la suppression, les liens et l'onglet vers une nouvelle note à proximité.</li>
-<li>Les nœuds peuvent être déplacés. Le menu contextuel ajoute, lie, déplace et regroupe les nœuds, et le panneau intégré contrôle le zoom et le centrage.</li>
+<li>Les nœuds peuvent être déplacés. Le menu contextuel ajoute, lie, déplace et regroupe les nœuds, et la barre du bas contrôle le zoom et le centrage.</li>
 <li>Le bouton du mode de mise au point sur le panneau inférieur affiche séparément la branche de premier niveau sélectionnée. Un nouvel appui renvoie la carte partagée.</li>
 <li>L'icône de recherche dans la barre supérieure ou Ctrl+F (Commande+F sur macOS) recherche les nœuds et notes normaux et libres. Sélectionnez un résultat pour développer la branche souhaitée, en mettant l'élément en surbrillance et en l'affichant au centre de la carte.</li>
-<li>Les cartes sont enregistrées automatiquement ou en cliquant sur « Enregistrer la carte ».</li>
-<li>Le bouton Exporter enregistre la carte actuelle au format PNG, SVG ou JSON. PNG et SVG conviennent à la visualisation et au partage, tandis que JSON stocke la structure de la carte modifiable.</li>
-<li>Dans la fenêtre Modifier le projet avec les sources, vous pouvez activer « Fusionner les cartes sources dans une carte de projet ». Ensuite, chaque source est affichée dans la carte générale comme une branche distincte de premier niveau sous son nom actuel.</li>
+<li>La carte s’enregistre automatiquement. Pour l’enregistrer manuellement, cliquez sur « Enregistrer la carte » en haut. L’état de l’enregistrement s’affiche en bas.</li>
+<li>Dans Desktop, cliquez sur le trombone pour importer un fichier XMind. Si le fichier contient plusieurs feuilles, choisissez-en une. L’importation remplace la structure actuelle de la carte.</li>
+<li>Activez la fusion des cartes des étapes dans les paramètres du projet. Chaque étape ou source apparaît sous son nom sur la carte combinée, dans une branche de premier niveau.</li>
 <li>Le contenu des branches est synchronisé dans les deux sens : les modifications apportées à la carte partagée sont enregistrées dans les cartes sources individuelles et les modifications apportées à une carte individuelle apparaissent à la prochaine ouverture de la carte partagée. Les propres nœuds du projet sont conservés.</li>
 <li>Renommer, ajouter, supprimer et réorganiser les sources sont automatiquement reflétés dans la carte globale. La désactivation de la fusion masque uniquement les branches fusionnées et ne supprime pas les cartes sources.</li>
-<li>Le symbole ✅ indique une étape terminée sur la carte combinée. Sa carte et sa branche sur la carte combinée sont en lecture seule. Si aucune carte n’a été enregistrée pour cette étape, un message s’affiche lorsque vous cliquez sur « Cartes ». Sur la carte combinée, il apparaît dans la barre d’état. La carte d’un projet terminé est aussi en lecture seule.</li>
+<li>Le symbole ✅ signale une étape terminée. Sa branche et sa carte sont en lecture seule, tout comme la carte d’un projet terminé. Si aucune carte n’a été enregistrée pour cette étape, un message s’affiche lorsque vous cliquez sur « Cartes ». Sur la carte combinée, cliquez sur le « i » en bas pour obtenir des précisions.</li>
 <li>Lorsque vous supprimez un projet ou une source, sa carte est également supprimée. Lors de la conversion d'un projet avec des sources en un projet standard, les cartes des sources supprimées ne sont pas fusionnées avec la carte parent.</li>
 </ul>
 <p>Dans Desktop, les cartes sont disponibles hors ligne. Dans Web, le chargement et l’enregistrement des cartes nécessitent une connexion au serveur.</p>
@@ -2135,17 +2139,18 @@ TRANSLATION_OVERRIDES = {
 <h2>Mapas de projetos e fontes</h2>
 <p>Selecione “Mapas” no cartão do projeto ou do estágio para abrir o mapa mental. Na seção “Mapas”, você pode abrir o mapa do projeto na mesma janela ou em outra. Na primeira vez que você abre o mapa, o nó raiz recebe o nome do projeto ou do estágio.</p>
 <ul>
+<li>O mapa ocupa toda a janela, com controles flutuantes e cores que acompanham o tema do worta. Abra o menu do aplicativo no canto superior esquerdo. A seta volta ao estágio, ao projeto ou à lista de projetos.</li>
 <li>Clique duas vezes no nó ou pressione Espaço para alterar o texto. Tab adiciona um nó filho, Enter adiciona um nó adjacente, Delete exclui o nó selecionado.</li>
 <li>“Nó livre” é um nó de primeiro nível fora do layout automático; seus filhos parecem de segunda linha. Possui atalhos, menus, links e “Descrição”. Usando o menu ou arrastando, você pode desanexar uma ramificação regular com todos os filhos ou anexar uma ramificação livre a um nó do mapa. Nota suporta edição, exclusão, links e Tab para nova nota próxima.</li>
-<li>Os nós podem ser arrastados. O menu de contexto adiciona, vincula, move e agrupa nós, e o painel integrado controla o zoom e a centralização.</li>
+<li>Os nós podem ser arrastados. O menu de contexto adiciona, vincula, move e agrupa nós, e a barra inferior controla o zoom e a centralização.</li>
 <li>O botão do modo de foco no painel inferior mostra o ramo de primeiro nível selecionado separadamente. Pressionar novamente retorna o mapa compartilhado.</li>
 <li>O ícone de pesquisa na barra superior ou Ctrl+F (Command+F no macOS) pesquisa nós e notas regulares e livres. Selecione um resultado para expandir o ramo desejado, destacando o item e exibindo-o no centro do mapa.</li>
-<li>Os mapas são salvos automaticamente ou ao clicar em “Salvar mapa”.</li>
-<li>O botão Exportar salva o mapa atual como PNG, SVG ou JSON. PNG e SVG são adequados para visualização e compartilhamento, enquanto JSON armazena a estrutura editável do mapa.</li>
-<li>Na janela Editar projeto com fontes, você pode ativar “Mesclar mapas de origem em um mapa de projeto”. Em seguida, cada fonte é mostrada no mapa geral como uma ramificação separada de primeiro nível sob seu nome atual.</li>
+<li>O mapa é salvo automaticamente. Para salvar manualmente, clique em “Salvar mapa” na parte superior. Confira o status na parte inferior.</li>
+<li>No Desktop, clique no ícone de clipe para importar um arquivo XMind. Se houver várias folhas, escolha uma. A importação substitui a estrutura atual do mapa.</li>
+<li>Ative a combinação dos mapas dos estágios nas configurações do projeto. Cada estágio ou fonte aparece com seu nome em uma ramificação de primeiro nível do mapa combinado.</li>
 <li>O conteúdo das ramificações é sincronizado em ambas as direções: as alterações no mapa compartilhado são salvas em mapas de origem individuais e as alterações em um mapa individual aparecem na próxima vez que o mapa compartilhado for aberto. Os próprios nós do projeto são mantidos.</li>
 <li>Renomear, adicionar, excluir e reordenar fontes são refletidos automaticamente no mapa geral. Desabilitar a mesclagem apenas oculta ramificações mescladas e não remove mapas de origem.</li>
-<li>Um ✅ indica um estágio concluído no mapa combinado. O mapa do estágio e a ramificação dele no mapa combinado ficam disponíveis apenas para leitura. Se não houver um mapa salvo do estágio, uma mensagem aparecerá ao selecionar “Mapas”. No mapa combinado, ela aparecerá na barra de status. O mapa de um projeto concluído também fica disponível apenas para leitura.</li>
+<li>O símbolo ✅ indica um estágio concluído. A ramificação e o mapa desse estágio são somente leitura, assim como o mapa de um projeto concluído. Se não houver um mapa salvo do estágio, uma mensagem aparecerá ao selecionar “Mapas”. No mapa combinado, clique no “i” na parte inferior para ver os detalhes.</li>
 <li>Quando você exclui um projeto ou origem, seu mapa também é excluído. Ao converter um projeto com fontes em um projeto normal, os mapas das fontes excluídas não são mesclados com o mapa pai.</li>
 </ul>
 <p>No Desktop, os mapas funcionam offline. Na Web, é preciso se conectar ao servidor para carregar e salvar mapas.</p>

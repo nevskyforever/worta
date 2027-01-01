@@ -3,6 +3,7 @@ import {createPinia} from 'pinia'
 import {beforeEach,describe,it,expect,vi} from 'vitest'
 import MindMapEditor from './MindMapEditor.vue'
 import {mindMapFixture} from '@/test/noteFixtures'
+import { useThemeStore } from '@/stores/theme'
 import type { MapViewport } from '@/search/mapViewport'
 import type { JsonObject, MindMapResponse } from '@/types/notes'
 
@@ -16,6 +17,37 @@ beforeEach(() => {
   positions.rememberMapView.mockReset()
   positions.loadMapViewport.mockReset().mockResolvedValue(null)
   positions.saveMapViewport.mockReset().mockResolvedValue(undefined)
+})
+
+it('updates the displayed map in place when the application theme changes', async () => {
+  const pinia = createPinia()
+  const theme = useThemeStore(pinia)
+  theme.preference = 'light'
+  const map = mindMapFixture()
+  const persist = vi.fn()
+  const wrapper = mount(MindMapEditor, {
+    props: { map, persist, importXMind: vi.fn(), workspace: true },
+    global: { plugins: [pinia], stubs: { IonIcon: true, IonSpinner: true } },
+  })
+  const bridge = {
+    initialize: vi.fn(), setAppearance: vi.fn(), getDataString: () => JSON.stringify(map.data),
+    takeEvents: () => '[]',
+  }
+  try {
+    const frame = wrapper.get('iframe')
+    Object.defineProperty(frame.element, 'contentWindow', { configurable: true, value: {
+      nfprogressMindMap: bridge, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    } })
+    await frame.trigger('load')
+    expect(bridge.initialize).toHaveBeenCalledWith(expect.objectContaining({
+      appearance: expect.objectContaining({ type: 'light' }),
+    }))
+    theme.preference = 'dark'
+    await flushPromises()
+    expect(bridge.setAppearance).toHaveBeenCalledWith(expect.objectContaining({ type: 'dark' }))
+    expect(bridge.initialize).toHaveBeenCalledOnce()
+  } finally { wrapper.unmount() }
+  expect(persist).not.toHaveBeenCalled()
 })
 
 it.each(['poll', 'pagehide', 'hidden', 'unmount'])('keeps a navigation-only view on %s without saving a map', async action => {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { IonIcon, IonSpinner } from '@ionic/vue'
-import { locateOutline, saveOutline } from 'ionicons/icons'
+import { documentAttachOutline, informationCircleOutline, locateOutline, saveOutline } from 'ionicons/icons'
 
 import { apiErrorMessage } from '@/api/client'
 import { useMapViewport } from '@/cloud/workPositions'
@@ -12,13 +12,16 @@ import {
   safeCloudMapDisplay,
   parseMindMapData,
   parseMindMapEvents,
+  type MapAppearance,
   type MindMapInitialization,
 } from '@/components/notes/mindMapBridge'
 import { useProjectsStore } from '@/stores/projects'
 import { useLocaleStore } from '@/stores/locale'
+import { useThemeStore } from '@/stores/theme'
 import type { JsonObject, MindMapResponse, NotesScope, XMindImportResponse } from '@/types/notes'
 
 const props = defineProps<{
+  workspace?: boolean
   secureReadOnly?: boolean
   cloud?: boolean
   map: MindMapResponse
@@ -34,6 +37,7 @@ const emit = defineEmits<{
 }>()
 
 const locale = useLocaleStore()
+const theme = useThemeStore()
 const { loadMapViewport, saveMapViewport, rememberMapView } = useMapViewport()
 const t = locale.translate
 const projectStore = useProjectsStore()
@@ -46,6 +50,9 @@ const ready = ref(false)
 const saving = ref(false)
 const statusMessage = ref(t('Загрузка карты…'))
 const errorMessage = ref<string | null>(null)
+const showInfo = ref(false)
+watch(errorMessage, () => { showInfo.value = false })
+const importDialog = ref<HTMLDialogElement | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
 const importSheets = ref<Array<{ title: string; data: JsonObject }>>([])
 const selectedImportSheet = ref(0)
@@ -70,9 +77,34 @@ const editorSource = computed(
   () => `${import.meta.env.BASE_URL}mindmap-assets/index.html`,
 )
 
+// The iframe does not inherit the application's theme variables.
+function mapAppearance(): MapAppearance {
+  const styles = getComputedStyle(document.documentElement)
+  const color = (name: string) => styles.getPropertyValue('--nf-color-' + name).trim()
+  return {
+    type: theme.resolved,
+    colors: {
+      '--bgcolor': color('canvas'),
+      '--color': color('text-muted'),
+      '--panel-bgcolor': color('surface-raised'),
+      '--panel-color': color('text'),
+      '--panel-border-color': color('border'),
+    },
+  }
+}
+
+watch(() => theme.resolved, () => {
+  if (initialized) mindMapBridge(frame.value)?.setAppearance(mapAppearance())
+}, { flush: 'post' })
+
 function initialPayload(): MindMapInitialization {
   return {
     trackViewport: true,
+    workspace: props.workspace,
+    appearance: mapAppearance(),
+    centerLabel: t('По центру'),
+    zoomInLabel: t('Увеличить масштаб'),
+    zoomOutLabel: t('Уменьшить масштаб'),
     data: props.map.data
       ? (props.secureReadOnly || props.cloud ? safeCloudMapDisplay(props.map.data) : JSON.parse(JSON.stringify(props.map.data)) as JsonObject)
       : null,
@@ -101,6 +133,17 @@ function stopPolling(): void {
   pollTimer = null
 }
 
+// The iframe has its own viewport. Pass on the host's safe areas after rotation.
+function syncInsets(): void {
+  const root = frame.value?.contentDocument?.documentElement
+  const host = frame.value?.closest('.notes-workspace--map')
+  if (!root || !host) return
+  const style = getComputedStyle(host)
+  for (const edge of ['top', 'left', 'bottom', 'right']) {
+    root.style.setProperty('--' + edge, style.getPropertyValue('padding-' + edge))
+  }
+}
+
 function iframeLoaded(): void {
   viewportRead?.abort()
   stopPolling()
@@ -114,6 +157,7 @@ function iframeLoaded(): void {
     return
   }
   try {
+    if (props.workspace) syncInsets()
     bridge.initialize(initialPayload())
     // The renderer fills defaults during initialization. Opening a blank cloud
     // map must not publish these as a user edit.
@@ -139,9 +183,19 @@ function iframeLoaded(): void {
 }
 
 function handleFrameKeydown(event: KeyboardEvent): void {
-  if (event.key !== 'Escape') return
+  if (event.key !== 'Escape' || event.defaultPrevented) return
+  const doc = frame.value?.contentDocument
+  if (doc?.activeElement?.closest('#input-box') || doc?.querySelector('.nfprogress-search-panel.open')) return
   event.preventDefault()
-  emit('escape')
+  const contextMenu = doc?.querySelector<HTMLElement>('.context-menu:not([hidden])')
+  if (contextMenu) contextMenu.hidden = true
+  else emit('escape')
+}
+
+function dismissInfo(): boolean {
+  if (!showInfo.value) return false
+  showInfo.value = false
+  return true
 }
 
 function pollEvents(closing = false): void {
@@ -322,6 +376,10 @@ async function handleXMindImport(event: Event): Promise<void> {
   }
 }
 
+watch(importSheets, sheets => {
+  if (sheets.length) importDialog.value?.showModal()
+}, { flush: 'post' })
+
 function cancelImport(): void {
   importSheets.value = []
 }
@@ -367,10 +425,12 @@ function onPageHide(event: Event) {
   if (event.type === 'pagehide' || document.visibilityState === 'hidden') pollEvents()
 }
 onMounted(() => {
+  if (props.workspace) window.addEventListener('resize', syncInsets)
   window.addEventListener('pagehide', onPageHide)
   document.addEventListener('visibilitychange', onPageHide)
 })
 onBeforeUnmount(() => {
+  window.removeEventListener('resize', syncInsets)
   window.removeEventListener('pagehide', onPageHide)
   document.removeEventListener('visibilitychange', onPageHide)
   // Drain a final pan or zoom even if the next 150 ms poll hasn't run.
@@ -388,15 +448,23 @@ watch(
   },
 )
 
-defineExpose({ focusNode, updateNodeNote, removeNodeNote, saveNow, saveBeforeSwitch })
+defineExpose({ dismissInfo, focusNode, updateNodeNote, removeNodeNote, saveNow, saveBeforeSwitch })
 </script>
 
 <template>
-  <section class="mindmap-editor" :aria-label="t('Карта проекта')">
+  <section class="mindmap-editor" :class="{ 'mindmap-editor--workspace': workspace }" :aria-label="t('Карта проекта')">
     <header class="mindmap-editor__toolbar">
       <div class="mindmap-editor__status" aria-live="polite">
         <IonSpinner v-if="saving" name="dots" aria-hidden="true" />
         <span>{{ statusMessage }}</span>
+        <button
+          v-if="workspace && !errorMessage && (map.combined || map.has_empty_completed_stage_map)"
+          class="mindmap-editor__info" type="button" :aria-expanded="showInfo"
+          :aria-label="t('Информация')" :title="t('Информация')" aria-controls="map-notices"
+          @click="showInfo = !showInfo"
+        >
+          <IonIcon :icon="informationCircleOutline" aria-hidden="true" />
+        </button>
       </div>
       <div class="mindmap-editor__actions">
         <input
@@ -407,14 +475,17 @@ defineExpose({ focusNode, updateNodeNote, removeNodeNote, saveNow, saveBeforeSwi
           @change="handleXMindImport"
         />
         <button
+          v-if="!cloud"
           class="nf-button nf-button--secondary"
           type="button"
           :disabled="!ready || saving || importing || map.read_only"
-          v-if="!cloud" @click="chooseImportFile"
+          :aria-label="t('Импорт из XMind…')" :title="t('Импорт из XMind…')"
+          @click="chooseImportFile"
         >
-          {{ t('Импорт из XMind…') }}
+          <IonIcon v-if="workspace" :icon="documentAttachOutline" aria-hidden="true" />
+          <span v-else>{{ t('Импорт из XMind…') }}</span>
         </button>
-        <button class="nf-button nf-button--secondary" type="button" :disabled="!ready" @click="centerMap">
+        <button v-if="!workspace" class="nf-button nf-button--secondary" type="button" :disabled="!ready" @click="centerMap">
           <IonIcon :icon="locateOutline" aria-hidden="true" />
           {{ t('По центру') }}
         </button>
@@ -422,15 +493,17 @@ defineExpose({ focusNode, updateNodeNote, removeNodeNote, saveNow, saveBeforeSwi
           class="nf-button"
           type="button"
           :disabled="!ready || saving || map.read_only"
+          :aria-label="t('Сохранить карту')" :title="t('Сохранить карту')"
           @click="saveNow"
         >
           <IonIcon :icon="saveOutline" aria-hidden="true" />
-          {{ t('Сохранить карту') }}
+          <span>{{ t('Сохранить карту') }}</span>
         </button>
       </div>
     </header>
 
-    <div v-if="importSheets.length" class="mindmap-editor__import-dialog" role="dialog" aria-modal="true">
+    <dialog v-if="importSheets.length" ref="importDialog" class="mindmap-editor__import-dialog"
+      :aria-label="t('Выберите лист XMind')" @cancel="cancelImport">
       <div class="mindmap-editor__import-card">
         <h2>{{ t('Выберите лист XMind') }}</h2>
         <label>
@@ -446,14 +519,17 @@ defineExpose({ focusNode, updateNodeNote, removeNodeNote, saveNow, saveBeforeSwi
           <button class="nf-button" type="button" @click="applyImport">{{ t('Импортировать') }}</button>
         </div>
       </div>
-    </div>
+    </dialog>
 
-    <p v-if="map.combined" class="mindmap-editor__notice">
-      {{ t(sharedSource ? 'Показана объединённая карта проекта и источников.' : 'Показана объединённая карта проекта и этапов.') }}
-    </p>
-    <p v-if="map.has_empty_completed_stage_map" class="mindmap-editor__notice">
-      {{ t(sharedSource ? 'У завершённого источника нет сохранённой карты; его ветвь доступна только для просмотра.' : 'У завершённого этапа нет сохранённой карты; его ветвь доступна только для просмотра.') }}
-    </p>
+    <div v-if="map.combined || map.has_empty_completed_stage_map" v-show="!workspace || showInfo"
+      :id="workspace ? 'map-notices' : undefined" class="mindmap-editor__notices">
+      <p v-if="map.combined" class="mindmap-editor__notice">
+        {{ t(sharedSource ? 'Показана объединённая карта проекта и источников.' : 'Показана объединённая карта проекта и этапов.') }}
+      </p>
+      <p v-if="map.has_empty_completed_stage_map" class="mindmap-editor__notice">
+        {{ t(sharedSource ? 'У завершённого источника нет сохранённой карты; его ветвь доступна только для просмотра.' : 'У завершённого этапа нет сохранённой карты; его ветвь доступна только для просмотра.') }}
+      </p>
+    </div>
     <p v-if="errorMessage" class="mindmap-editor__error" role="alert">{{ errorMessage }}</p>
 
     <iframe
@@ -496,12 +572,19 @@ defineExpose({ focusNode, updateNodeNote, removeNodeNote, saveNow, saveBeforeSwi
 }
 
 .mindmap-editor__file-input { display: none; }
-.mindmap-editor__import-dialog { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 1rem; background: rgb(0 0 0 / 35%); }
+.mindmap-editor__import-dialog {
+  width: min(28rem, calc(100% - 2rem));
+  padding: 0;
+  border: none;
+  border-radius: var(--nf-radius-lg);
+  color: var(--nf-color-text);
+}
+.mindmap-editor__import-dialog::backdrop { background: rgb(0 0 0 / 35%); }
 .mindmap-editor__import-card { display: grid; gap: 1rem; width: min(28rem, 100%); padding: 1.25rem; border-radius: var(--nf-radius-lg); background: var(--nf-color-surface); box-shadow: var(--nf-shadow-card); }
 .mindmap-editor__import-card h2 { margin: 0; font-family: var(--nf-font-serif); }
-.mindmap-editor__import-card label { display: grid; gap: .4rem; font-weight: 700; }
-.mindmap-editor__import-card select { min-height: 2.5rem; padding: .4rem; }
-.mindmap-editor__import-actions { display: flex; justify-content: flex-end; gap: var(--nf-space-2); }
+.mindmap-editor__import-card label { min-width: 0; display: grid; gap: .4rem; font-weight: 700; }
+.mindmap-editor__import-card select { width: 100%; min-width: 0; min-height: 2.5rem; padding: .4rem; }
+.mindmap-editor__import-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--nf-space-2); }
 
 .mindmap-editor__status {
   color: var(--nf-color-text-muted);
@@ -529,7 +612,7 @@ defineExpose({ focusNode, updateNodeNote, removeNodeNote, saveNow, saveBeforeSwi
   width: 100%;
   min-height: 36rem;
   border: 0;
-  background: #f6f6f6;
+  background: var(--nf-color-canvas);
 }
 
 @media (max-width: 39.99rem) {
@@ -550,6 +633,131 @@ defineExpose({ focusNode, updateNodeNote, removeNodeNote, saveNow, saveBeforeSwi
 
   .mindmap-editor__frame {
     min-height: calc(100dvh - 20rem);
+  }
+}
+
+/* Inline comparison previews retain their own frame and toolbar. */
+.mindmap-editor--workspace,
+.mindmap-editor--workspace .mindmap-editor__toolbar {
+  display: contents;
+}
+
+.mindmap-editor--workspace .mindmap-editor__frame {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  height: 100%;
+  min-height: 0;
+}
+
+.mindmap-editor--workspace .mindmap-editor__actions,
+.mindmap-editor--workspace .mindmap-editor__status,
+.mindmap-editor--workspace .mindmap-editor__notices,
+.mindmap-editor--workspace .mindmap-editor__error {
+  background: var(--nf-color-surface-raised);
+  border-radius: var(--nf-radius-lg);
+  box-shadow: var(--map-shadow);
+}
+
+.mindmap-editor--workspace .mindmap-editor__actions {
+  display: flex;
+  padding: .25rem;
+  gap: .25rem;
+}
+
+.mindmap-editor--workspace .mindmap-editor__actions button,
+.mindmap-editor__info {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  border: none;
+  border-radius: var(--nf-radius-md);
+  font-size: 1.25rem;
+}
+
+.mindmap-editor--workspace .mindmap-editor__actions button span { display: none; }
+.mindmap-editor--workspace .mindmap-editor__actions .nf-button--secondary { background: transparent; }
+.mindmap-editor__info {
+  color: var(--nf-color-primary);
+  background: transparent;
+  cursor: pointer;
+}
+
+.mindmap-editor--workspace .mindmap-editor__actions .nf-button--secondary:hover,
+.mindmap-editor__info:hover,
+.mindmap-editor__info[aria-expanded=true] {
+  background: var(--nf-color-primary-soft);
+}
+
+.mindmap-editor--workspace .mindmap-editor__status {
+  position: absolute;
+  left: var(--map-left);
+  bottom: var(--map-bottom);
+  min-height: 2.75rem;
+  max-width: calc(100% - var(--map-left) - var(--map-right) - 18rem);
+  padding: 0 .875rem;
+  gap: .25rem;
+  font-size: .8125rem;
+  line-height: 1.25;
+}
+
+.mindmap-editor__status .mindmap-editor__info { margin-right: -.875rem; flex-shrink: 0; }
+.mindmap-editor--workspace .mindmap-editor__notices,
+.mindmap-editor--workspace .mindmap-editor__error {
+  position: absolute;
+  left: var(--map-left);
+  bottom: calc(var(--map-bottom) + 3.75rem);
+  max-width: min(26rem, calc(100% - var(--map-left) - var(--map-right)));
+  max-height: 35%;
+  overflow: auto;
+  padding: .75rem 1rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.mindmap-editor--workspace .mindmap-editor__notice {
+  padding: 0;
+  background: transparent;
+  color: var(--nf-color-text);
+}
+.mindmap-editor__notice + .mindmap-editor__notice { margin-top: .5rem; }
+
+@media (min-width: 68rem) {
+  .mindmap-editor--workspace .mindmap-editor__actions button:has(span) {
+    width: auto;
+    max-width: 12rem;
+    padding: 0 1rem;
+  }
+  .mindmap-editor--workspace .mindmap-editor__actions button span {
+    display: block;
+    font-size: .875rem;
+    line-height: 1.15;
+  }
+}
+
+@media (max-width: 23rem) {
+  .mindmap-editor--workspace .mindmap-editor__actions .nf-button--secondary {
+    position: absolute;
+    top: calc(max(var(--map-gap), env(safe-area-inset-top)) + 3.75rem);
+    right: var(--map-right);
+    width: 3.25rem;
+    height: 3.25rem;
+    border-radius: var(--nf-radius-lg);
+    background: var(--nf-color-surface-raised);
+    box-shadow: var(--map-shadow);
+  }
+}
+
+@media (max-width: 37.49rem) {
+  .mindmap-editor--workspace .mindmap-editor__status {
+    bottom: calc(var(--map-bottom) + 3.75rem);
+    max-width: calc(100% - var(--map-left) - var(--map-right));
+  }
+  .mindmap-editor--workspace .mindmap-editor__notices,
+  .mindmap-editor--workspace .mindmap-editor__error {
+    bottom: calc(var(--map-bottom) + 7rem);
   }
 }
 </style>

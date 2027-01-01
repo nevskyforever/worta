@@ -219,16 +219,17 @@ describe('NotesPage', () => {
     } finally { wrapper.unmount() }
   })
 
-  it('gives the active map a full-height workspace', async () => {
+  it('keeps the active map mounted behind navigation and information and goes back from the hub', async () => {
     route.meta = { resourceHub: 'maps', resourceView: 'mindmap' }
+    vi.mocked(notesApi.mindMap).mockResolvedValue(mindMapFixture({ combined: true }))
     const wrapper = mount(NotesPage, {
+      attachTo: document.body,
       global: {
         plugins: [createPinia()],
         stubs: {
           IonIcon: true,
           IonSpinner: true,
           RouterLink: { template: '<a><slot /></a>' },
-          MindMapEditor: true,
           NoteEditorDialog: true,
         },
       },
@@ -236,7 +237,22 @@ describe('NotesPage', () => {
     await flushPromises()
 
     expect(wrapper.get('.notes-workspace').classes()).toContain('notes-workspace--map')
-    expect(wrapper.find('.mindmap-panel').exists()).toBe(true)
+    const frame = wrapper.get('.mindmap-panel iframe').element
+    expect(wrapper.get('.notes-back-link').attributes('aria-label')).toBe('Вернуться к списку проектов')
+    expect(wrapper.find('.stage-picker, .workspace-tabs').exists()).toBe(false)
+    expect(wrapper.get('.mindmap-editor__notices').isVisible()).toBe(false)
+    await wrapper.get('.mindmap-editor__info').trigger('click')
+    expect(wrapper.get('.mindmap-editor__notices').isVisible()).toBe(true)
+    await wrapper.get('.map-menu-toggle').trigger('click')
+    expect(wrapper.get('.map-menu-toggle').attributes('aria-expanded')).toBe('true')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await flushPromises()
+    expect(wrapper.get('.map-menu-toggle').attributes('aria-expanded')).toBe('false')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await flushPromises()
+    expect(wrapper.get('.mindmap-editor__notices').isVisible()).toBe(false)
+    expect(pushRoute).not.toHaveBeenCalled()
+    expect(wrapper.get('.mindmap-panel iframe').element).toBe(frame)
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     expect(pushRoute).toHaveBeenCalledWith({ name: 'maps' })
     wrapper.unmount()

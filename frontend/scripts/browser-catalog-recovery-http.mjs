@@ -2916,6 +2916,8 @@ try {
     await page.locator('.sidebar-controls select').first().selectOption('ru')
     await verifyEmpty(true)
     const goTo = async section => {
+      const menu = page.locator('.map-menu-toggle[aria-expanded="false"]')
+      if (await menu.isVisible()) await menu.click()
       await page.locator(`a[href="/cloud?section=${section}"]:visible`).first().click()
     }
     for (const section of ['maps', 'notes', 'texts']) {
@@ -2946,12 +2948,20 @@ try {
         await goTo('texts')
         await rows.nth(1).waitFor()
       } else {
-        if (section === 'maps') await mapFrame(card).locator('me-tpc').first().waitFor()
-        else await card.locator('.new-note-button').waitFor()
+        if (section === 'maps') {
+          await mapFrame(card).locator('me-tpc').first().waitFor()
+          const viewport = page.viewportSize()
+          assert.deepEqual(await card.locator('.mindmap-editor__frame').boundingBox(), { x: 0, y: 0, ...viewport })
+          assert.equal(await page.locator('.sidebar').isVisible(), false)
+          const menu = await card.locator('.map-menu-toggle').boundingBox()
+          const location = await card.locator('.notes-location').boundingBox()
+          assert.ok(menu.x + menu.width <= location.x && menu.y === location.y)
+        } else await card.locator('.new-note-button').waitFor()
         await goTo('help')
         await page.locator('.help-article').waitFor()
         await goTo(section)
         await card.locator('.notes-back-link').waitFor()
+        if (section === 'maps') await card.locator('.map-menu-toggle').waitFor()
         assert.equal(await card.getByTestId('cloud-project-read').getAttribute('data-project-id'), secondId)
         await goTo(section)
         await rows.nth(1).waitFor()

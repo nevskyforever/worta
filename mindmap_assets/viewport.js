@@ -4,14 +4,26 @@ function center(element) {
 }
 
 // Keep navigation separate from the undo stack and the saved map.
-export function createMapViewport(mind, findNode, updateFocusButton) {
+export function createMapViewport(mind, findNode, updateFocusButton, { workspace, savedTheme }) {
   const listeners = new AbortController();
   const expandedForNavigation = new Set();
   const centerMap = mind.toCenter.bind(mind);
   let canRestore = true;
-  let observer = new ResizeObserver(() => {
-    if (canRestore) centerMap();
-  });
+  // Give small screens an overview on first open. Saved views, search
+  // targets and the first user gesture all stop this automatic positioning.
+  let observer = new ResizeObserver(automatic(() => {
+    if (!canRestore) return;
+    if (workspace) {
+      const { clientWidth: width, clientHeight: height } = mind.container;
+      if (!width || !height) return;
+      const compact = width < 768 || height < 500;
+      const scale = compact
+        ? Math.max(0.6, Math.min(1, width / mind.nodes.offsetWidth, height / mind.nodes.offsetHeight))
+        : 1;
+      if (scale !== mind.scaleVal) mind.scale(scale);
+    }
+    centerMap();
+  }));
   observer.observe(mind.container);
 
   function stopPositioning() {
@@ -164,16 +176,19 @@ export function createMapViewport(mind, findNode, updateFocusButton) {
   }
 
   function serialize() {
-    // Neither revealing a collapsed path nor focusing a branch is an edit.
+    // The local appearance, search expansion and focused branch are view state.
     const direction = mind.direction;
+    const displayTheme = mind.theme;
     const temporary = [...expandedForNavigation].filter(node => node.expanded === true);
     try {
       for (const node of temporary) node.expanded = false;
       if (mind.isFocusMode) mind.direction = mind.tempDirection;
+      mind.theme = savedTheme;
       return mind.getDataString();
     } finally {
       for (const node of temporary) node.expanded = true;
       mind.direction = direction;
+      mind.theme = displayTheme;
     }
   }
 

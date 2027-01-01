@@ -17,9 +17,19 @@ export function safeCloudMapDisplay(data: JsonObject): JsonObject {
   return copy
 }
 
+export interface MapAppearance {
+  type: 'light' | 'dark'
+  colors: Record<string, string>
+}
+
 export interface MindMapInitialization {
   data: JsonObject | null
   trackViewport: boolean
+  workspace?: boolean
+  appearance: MapAppearance
+  centerLabel: string
+  zoomInLabel: string
+  zoomOutLabel: string
   editorLabel: string
   emptyStageMapText: string
   floatingNodeName: string
@@ -41,6 +51,7 @@ export interface MindMapInitialization {
 
 export interface MindMapBridgeApi {
   initialize(payload: MindMapInitialization): void
+  setAppearance(appearance: MapAppearance): void
   getDataString(finishEditing?: boolean): string | null
   addFloatingItem(kind: 'node' | 'note'): JsonValue
   focusNode(nodeId: string): boolean
