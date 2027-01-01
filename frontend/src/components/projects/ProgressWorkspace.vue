@@ -155,11 +155,7 @@ watch(
 
 <template>
   <section class="progress-workspace" aria-labelledby="progress-workspace-heading">
-    <h2 v-if="manualForm" id="progress-workspace-heading">{{ t('Запись прогресса') }}</h2>
-    <div v-else class="history-heading">
-      <h2 id="progress-workspace-heading">{{ t('История') }}</h2>
-      <span>{{ t('Записей') }}: {{ locale.formatNumber(entries.length, 0) }}</span>
-    </div>
+    <h2 id="progress-workspace-heading">{{ manualForm ? t('Запись прогресса') : t('История') }}</h2>
 
     <div class="progress-body">
       <div class="progress-entry-layout" :class="{ 'history-intro': !manualForm && entries.length }">
@@ -232,10 +228,7 @@ watch(
         </div>
       </div>
 
-      <div v-if="manualForm" class="history-heading">
-        <h3>{{ t('История') }}</h3>
-        <span>{{ t('Записей') }}: {{ locale.formatNumber(entries.length, 0) }}</span>
-      </div>
+      <h3 v-if="manualForm" class="history-heading">{{ t('История') }}</h3>
       <div v-if="entries.length" class="history-table-wrap">
         <table class="history-table">
           <caption class="visually-hidden">{{ t('История прогресса для «{name}»', { name: selectedEntity.name }) }}</caption>
@@ -284,8 +277,7 @@ watch(
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
-h2 { margin: 0; font-size: 1.3rem; font-weight: 650; }
-.progress-workspace > :is(h2, .history-heading) { margin-bottom: .65rem; }
+h2 { margin: 0 0 .65rem; font-size: 1.3rem; font-weight: 650; }
 .progress-body { container-type: inline-size; display: flex; flex-direction: column; min-width: 0; }
 .progress-entry-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; align-items: start; }
 .progress-entry-form, .entry-summary, .history-table-wrap {
@@ -306,7 +298,7 @@ h2 { margin: 0; font-size: 1.3rem; font-weight: 650; }
 .edit-entry label { display: grid; gap: var(--nf-space-1); }
 .edit-entry small { grid-column: 1 / -1; color: var(--nf-color-text-muted); }
 .progress-entry-heading { display: flex; align-items: end; }
-.progress-entry-form h3, .history-heading h3 { margin: 0; font-size: 1rem; font-weight: 650; }
+.progress-entry-form h3, .history-heading { margin: 0; font-size: 1rem; font-weight: 650; }
 .progress-entry-fields { display: grid; grid-template-columns: minmax(7rem, .8fr) minmax(11rem, 1.3fr) auto; gap: .6rem; align-items: end; }
 .progress-entry-fields:has(.progress-stage-select) { grid-template-columns: minmax(7rem, .8fr) minmax(9rem, 1fr) minmax(11rem, 1.3fr) auto; }
 .progress-entry-fields > div,
@@ -327,10 +319,8 @@ h2 { margin: 0; font-size: 1.3rem; font-weight: 650; }
 .progress-entry-form input:focus-visible { border-color: var(--nf-color-primary); box-shadow: 0 0 0 3px var(--nf-color-primary-soft); outline: 0; }
 .progress-feedback p { margin: 0; padding: var(--nf-space-3); border-radius: var(--nf-radius-sm); font-size: 0.85rem; }
 .feedback-error { background: color-mix(in srgb, var(--nf-color-danger) 10%, var(--nf-color-surface)); color: var(--nf-color-danger); }
-.history-heading { display: flex; gap: .65rem; align-items: baseline; }
-.progress-entry-layout + .history-heading { margin: .85rem 0 .45rem; }
+.history-heading { margin: .85rem 0 .45rem; }
 .history-intro:has(.progress-feedback) { margin-bottom: .5rem; }
-.history-heading span { color: var(--nf-color-text-muted); font-size: .8125rem; }
 .history-table-wrap {
   max-height: min(21rem, 48vh); overflow: auto; overscroll-behavior: contain;
   scroll-padding-block-start: 1.8rem;

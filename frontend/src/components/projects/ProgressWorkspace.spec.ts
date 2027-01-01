@@ -183,7 +183,8 @@ describe('ProgressWorkspace', () => {
       global: { plugins: [pinia], stubs: ionicStubs },
     })
     const rows = wrapper.findAll('.history-table tbody tr')
-    expect(wrapper.get('.history-heading span').text()).toBe('Записей: 3')
+    expect(wrapper.get('.history-heading').text()).toBe('История')
+    expect(wrapper.text()).not.toContain('Записей: 3')
     expect(rows.map(row => row.get('td').text())).toEqual(Array(3).fill(locale.formatDate(entry.writing_day)))
     expect(rows[0]!.get('.history-edit').text()).toBe('Редактура · 34 символа')
     expect(rows[1]!.get('.negative-value').text()).toBe('-1')
