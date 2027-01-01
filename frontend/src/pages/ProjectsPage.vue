@@ -34,6 +34,8 @@ import { useNotificationsStore } from '@/stores/notifications'
 import { useProjectsStore } from '@/stores/projects'
 import { announceDataChange, onDataChange } from '@/services/dataChanges'
 import { syncBatchNotification } from '@/utils/syncNotifications'
+import { activityThreshold } from '@/core/progress/streakPreferences'
+import type { SettingsValues } from '@/types/content'
 import { todayIsoDate, writingDayIsoDate } from '@/utils/projectPlanning'
 import type {
   GlobalStreakSummary,
@@ -95,6 +97,7 @@ const folderBeingEdited = ref<ProjectFolder | null>(null)
 const todaySummary = ref<TodaySummary | null>(null)
 const showTodaySummary = ref(false)
 const streaksEnabled = ref(false)
+const streakSettings = ref<SettingsValues>()
 const gameModeEnabled = ref(false)
 const globalStreak = ref<GlobalStreakSummary | null>(null)
 const localSyncAvailable = ref(false)
@@ -158,10 +161,15 @@ function loadProjects(): void {
   void store.load(currentListQuery())
 }
 
+let summaryRevision = 0
+async function loadTodaySummary(signal?: AbortSignal) {
+  const revision = ++summaryRevision
+  const summary = await projectsApi.today(signal, streakSettings.value?.start_day_time).catch(() => null)
+  if (revision === summaryRevision && !signal?.aborted) todaySummary.value = summary
+}
+
 function refreshWorkspaceSummaries(): void {
-  if (showTodaySummary.value) {
-    void projectsApi.today().then((summary) => { todaySummary.value = summary }).catch(() => undefined)
-  }
+  if (showTodaySummary.value) void loadTodaySummary()
   if (streaksEnabled.value) {
     void projectsApi.globalStreak().then((summary) => { globalStreak.value = summary }).catch(() => undefined)
   }
@@ -265,16 +273,13 @@ async function initializeWorkspace(): Promise<void> {
     }
     showTodaySummary.value = enabledSetting(settings.values.show_written_today_in_all_projects)
     streaksEnabled.value = enabledSetting(settings.values.global_streak)
+    streakSettings.value = settings.values
     gameModeEnabled.value = enabledSetting(settings.values.game_mode)
     localSyncAvailable.value = settings.capabilities.local_file_sync === true
     createPlanningDate.value = writingDayIsoDate(settings.values.start_day_time)
     const summaryRequests: Promise<void>[] = []
     if (showTodaySummary.value) {
-      summaryRequests.push(
-        projectsApi.today(controller.signal)
-          .then((summary) => { todaySummary.value = summary })
-          .catch(() => { todaySummary.value = null }),
-      )
+      summaryRequests.push(loadTodaySummary(controller.signal))
     }
     if (streaksEnabled.value) {
       summaryRequests.push(
@@ -349,9 +354,7 @@ async function synchronizeAll(projectId?: string): Promise<void> {
     notice.syncPhase = 'refresh'
     await Promise.all([
       store.load(currentListQuery()),
-      showTodaySummary.value
-        ? projectsApi.today().then((summary) => { todaySummary.value = summary }).catch(() => undefined)
-        : Promise.resolve(),
+      showTodaySummary.value ? loadTodaySummary() : Promise.resolve(),
       streaksEnabled.value
         ? projectsApi.globalStreak().then((summary) => { globalStreak.value = summary }).catch(() => undefined)
         : Promise.resolve(),
@@ -687,7 +690,7 @@ onBeforeUnmount(() => {
         <ProjectsHeader :local-sync-available="localSyncAvailable || cloudConnected" :sync-all-running="syncAllRunning"
           @sync="synchronizeAll()" @create="openCreateDialog" @folder="openCreateFolderDialog" />
 
-        <WorkspaceSummaries :symbols="showTodaySummary ? todaySummary?.symbols : undefined"
+        <WorkspaceSummaries :symbols="showTodaySummary ? todaySummary?.symbols : undefined" :activity="todaySummary?.activity"
           :global-streak="streaksEnabled ? globalStreak : null" :load-streak="projectsApi.globalStreak" />
 
         <ProjectToolbar v-model:search="search" v-model:status="status" v-model:sort="sort" />
@@ -728,6 +731,7 @@ onBeforeUnmount(() => {
                   :key="`${project.id}:${cardVersions[project.id] ?? 0}`"
                   :project="project"
                   :streaks-enabled="streaksEnabled"
+                  :activity-threshold="activityThreshold(streakSettings, project.planning_date)"
                   :draggable="canDragProjects"
                   :show-drag-handle="canDragProjects"
                   @context="openProjectContext"

@@ -182,7 +182,8 @@ def test_workspace_push_checks_snapshot_parent_reader_and_retry(cloud_client):
     assert client.post(receipts, headers=headers, json=selection).json() == [balance['event_id']]
 
 
-def test_streak_and_completion_credits_require_readers_and_commit_atomically(cloud_client):
+@pytest.mark.parametrize('version', [23, 24])
+def test_streak_and_completion_credits_require_readers_and_commit_atomically(cloud_client, version):
     client, headers, device, api, _, send = workspace_sender(cloud_client)
     with cloud_client[1].connect() as db:
         user = str(db.scalar(text('SELECT user_id FROM sync_devices')))
@@ -192,6 +193,9 @@ def test_streak_and_completion_credits_require_readers_and_commit_atomically(clo
     base = declaration(device)
     current = declaration(device)
     current['account']['streak_reward_events'] = True
+    if version == 24:
+        current['account']['activity_events'] = True
+        base['account']['streak_reward_events'] = True
     assert client.put(readers, headers=headers, json=base).status_code == 204
     metadata = _event(entity_id='project-1', entity_type='project_metadata')
     assert send(metadata, 0, web_game_version=23).status_code == 422
@@ -222,12 +226,12 @@ def test_streak_and_completion_credits_require_readers_and_commit_atomically(clo
 
     def publish(cursor, events, **params):
         scope = dict(sender=browser, progress_version=1, **params)
-        assert send(events[0], cursor, *events[1:], **scope, web_game_version=24).status_code == 422
+        assert send(events[0], cursor, *events[1:], **scope, web_game_version=25).status_code == 422
         assert client.put(readers, headers=headers, json=current).status_code == 204
-        assert client.get(readers, headers=headers, params={'web_game_version': 23}).json()['ready']
+        assert client.get(readers, headers=headers, params={'web_game_version': version}).json()['ready']
         # A downgrade between the browser preflight and the push invalidates the entire batch.
         assert client.put(readers, headers=headers, json=base).status_code == 204
-        scope['web_game_version'] = 23
+        scope['web_game_version'] = version
         denied = send(events[0], cursor, *events[1:], **scope)
         assert denied.status_code == 409 and denied.json()['detail']['code'] == 'game_readers_not_ready'
         with cloud_client[1].connect() as db:
@@ -250,8 +254,70 @@ def test_streak_and_completion_credits_require_readers_and_commit_atomically(clo
     publish(8, [writing, action(3), credit(4), streak], progress_parent=local['event_id'],
             reward_parent=local_credit['event_id'])
     completion = dict(metadata, event_id=str(uuid4()), revision=2)
-    publish(12, [completion, action(4), credit(6)], progress_parent=writing['event_id'],
+    completion_credit = credit(6)
+    publish(12, [completion, action(4), completion_credit], progress_parent=writing['event_id'],
             reward_parent=streak['event_id'], structure_version=1, workspace_parent=metadata['event_id'])
+    with cloud_client[1].connect() as db:
+        assert db.scalar(text('SELECT activity_required FROM sync_user_state')) is (version == 24)
+    if version == 24:
+        # A previous installation's capability alone is not evidence that the
+        # executable currently pulling and acknowledging can read a v24 fact.
+        pull = dict(protocol_version=3, encrypted_sync_version=3, device_id=device, since=0)
+        denied = client.get(api + 'pull', headers=headers, params=pull)
+        assert denied.status_code == 409 and denied.json()['detail']['code'] == 'game_reader_required'
+        headers['X-Worta-Game-Reader'] = '24'
+        assert client.get(api + 'pull', headers=headers, params=pull).status_code == 200
+        stage = _event(entity_id='S1', entity_type='stage')
+        order = _event(entity_id='stage_order', entity_type='stage_order')
+        assert send(stage, 15, order).status_code == 200
+        entry = _event(entity_type='progress', operation='event', entity_id='stage:S1')
+        batch = [entry, action(5), credit(7)]
+        owner = batch[1]
+        assert send(entry, 17, *batch[1:], sender=browser, progress_version=1,
+                    reward_parent=completion_credit['event_id'], web_game_version=23).status_code == 422
+        wrong = dict(owner, entity_id='game:stage:S2:' + owner['event_id'])
+        assert send(entry, 17, wrong, batch[2], sender=browser, progress_version=1,
+                    reward_parent=completion_credit['event_id'], web_game_version=24).status_code == 422
+        publish(17, batch, reward_parent=completion_credit['event_id'])
+        with pytest.raises(RuntimeError, match='version 24 activity reader support'):
+            command.downgrade(Config('alembic.ini'), 'sync_profiles')
+
+
+def test_activity_preferences_and_native_events_pin_the_reader_under_account_lock(cloud_client):
+    client, engine = cloud_client
+    client, headers, device, api, _, _ = workspace_sender(cloud_client)
+    progress_support(client, headers, device)
+    readers = api + 'game-reader-capabilities'
+    current = declaration(device)
+    current['account']['streak_reward_events'] = True
+    assert client.put(readers, headers=headers, json=current).status_code == 204
+    prefs = dict(revision=1, object=dict(_object(ciphertext=b'x' * 1040), crypto_version=2, aad_version=2))
+    def save():
+        return client.put(api + 'preferences', headers=headers, json=prefs, params={'web_game_version': 24})
+
+    def push(event):
+        body = dict(protocol_version=3, encrypted_sync_version=3, device_id=device,
+                    items=[dict(event=event, object=_object())])
+        return client.post(api + 'push', headers=headers, json=body, params={'native_game_version': 24})
+
+    entry = _event(entity_type='progress', operation='event', entity_id='project')
+    key = str(uuid4())
+    action = _event(event_id=key, entity_type='project_game', entity_id='game:project:' + key, operation='event')
+    assert push(_event(entity_type='note', operation='event')).status_code == 422
+    for result in [save(), push(entry), push(action)]:
+        assert result.status_code == 409 and result.json()['detail']['code'] == 'game_readers_not_ready'
+    with engine.connect() as db:
+        assert not db.scalar(text('SELECT activity_required FROM sync_user_state'))
+        assert db.scalar(text('SELECT count(*) FROM web_preferences')) == 0
+    current['account']['activity_events'] = True
+    assert client.put(readers, headers=headers, json=current).status_code == 204
+    assert save().json() == 1
+    assert save().status_code == 409
+    with engine.connect() as db:
+        assert db.scalar(text('SELECT activity_required FROM sync_user_state'))
+    for event in [entry, action]:
+        assert push(event).status_code == 200
+        assert push(event).json()['results'][0]['duplicate']
 
 
 def test_web_catalog_is_scoped_and_pinned(cloud_client):

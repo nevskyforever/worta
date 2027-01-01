@@ -170,6 +170,9 @@ pub(crate) fn append_progress_notifications(
             "local_streak_continued" => format!(
                 "Получен бонус {coins} монет и {experience} оп. за продление стрика в проекте."
             ),
+            "daily_goal" => format!(
+                "Получен бонус {coins} монет и {experience} оп. за выполнение дневной цели."
+            ),
             "global_streak_started" => {
                 format!("Получен бонус {coins} монет за старт глобального стрика.")
             }
@@ -765,7 +768,7 @@ pub fn process_pending_events(
         transaction.execute(
             "UPDATE domain_events SET last_error=?1 WHERE consumer='game' AND processed_at IS NULL
              AND status='pending' AND last_error IS NULL AND version=?2
-             AND ((event_type='ProgressAdded' AND delta_symbols>0) OR event_type IN ('ProjectCompleted','StageCompleted'))
+             AND event_type IN ('ProgressAdded','ProjectCompleted','StageCompleted')
              AND EXISTS (SELECT 1 FROM cloud_sync_project_bindings b JOIN cloud_game_migrations p USING(account_id)
                WHERE b.account_id=?3 AND b.project_id=domain_events.project_id
                  AND p.owner_key=json_array(domain_events.project_id,domain_events.stage_id))",
@@ -775,12 +778,14 @@ pub fn process_pending_events(
     let before_calendar = transaction.total_changes();
     refresh_global_loss(&transaction, &day, &now)?;
     let calendar_changed = transaction.total_changes() != before_calendar;
+    // Several saves can share one timestamp. Preserve insertion order within
+    // that second so a deletion never precedes the append it undoes.
     let mut statement = transaction
         .prepare(&format!("SELECT event_id,event_type,project_id,delta_symbols,context_json,version,attempt_count,stage_id,progress_id,
              CASE WHEN last_error=?1 THEN created_at END FROM domain_events
              WHERE consumer='game' AND processed_at IS NULL AND status != 'failed'
                AND (last_error IS NOT ?1 OR event_id IN ({RESUMABLE_REWARDS}))
-             ORDER BY created_at,event_id LIMIT ?2"))
+             ORDER BY created_at,rowid LIMIT ?2"))
         .map_err(|error| error.to_string())?;
     let rows: Vec<(
         String,
@@ -866,46 +871,51 @@ pub fn process_pending_events(
                 progress_id.as_deref(),
                 delta.unwrap_or(0.0),
             )? {
-                let rewards =
-                    if matches!(event_type.as_str(), "ProjectCompleted" | "StageCompleted")
-                        && !crate::daily_goals::portable_account(&transaction)?
-                    {
-                        local_completion(
-                            &transaction,
-                            &mut state,
-                            &event_type,
-                            context,
-                            &project_id,
-                        )?
-                    } else {
-                        apply_event(
-                            &mut state,
-                            &event_type,
-                            &event_id,
-                            delta.unwrap_or(0.0),
-                            context,
-                            &project_id,
-                        )?
-                        .into_iter()
-                        .collect()
-                    };
+                let portable = crate::daily_goals::portable_account(&transaction)?;
+                let writing = event_type == "ProgressAdded";
+                let game_enabled = GameApplicationService::enabled(&transaction);
+                let rewards = if writing && (!game_enabled || delta.unwrap_or(0.0) <= 0.0) {
+                    // A signed edit or tracking-only action can grow a
+                    // series but must not advance any writing rewards.
+                    Vec::new()
+                } else if matches!(event_type.as_str(), "ProjectCompleted" | "StageCompleted")
+                    && !portable
+                {
+                    local_completion(&transaction, &mut state, &event_type, context, &project_id)?
+                } else {
+                    apply_event(
+                        &mut state,
+                        &event_type,
+                        &event_id,
+                        delta.unwrap_or(0.0),
+                        context,
+                        &project_id,
+                    )?
+                    .into_iter()
+                    .collect()
+                };
                 if !rewards.is_empty() {
                     append_progress_notifications(&mut state, &event_id, &rewards, now)
                         .map_err(|e| e.to_string())?;
                 }
-                crate::game_writer::capture_domain(
-                    &transaction,
-                    &event_id,
-                    &event_type,
-                    &project_id,
-                    stage_id.as_deref(),
-                    progress_id.as_deref(),
-                    delta.unwrap_or(0.0),
-                    &raw_state,
-                    &mut state,
-                    context,
-                    now,
-                )?;
+                if !writing
+                    || game_enabled
+                    || (portable && crate::daily_goals::setting(&transaction, "global_streak")?)
+                {
+                    crate::game_writer::capture_domain(
+                        &transaction,
+                        &event_id,
+                        &event_type,
+                        &project_id,
+                        stage_id.as_deref(),
+                        progress_id.as_deref(),
+                        delta.unwrap_or(0.0),
+                        &raw_state,
+                        &mut state,
+                        context,
+                        now,
+                    )?;
+                }
             }
             transaction.execute(
                 "UPDATE game_state SET schema_version=?1,payload_json=?2,updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id=1",
@@ -3751,7 +3761,7 @@ impl GameApplicationService {
             .map_err(|error| GameError::Database(error.to_string()))
     }
 
-    fn enabled(connection: &Connection) -> bool {
+    pub(crate) fn enabled(connection: &Connection) -> bool {
         connection
             .query_row(
                 "SELECT value_json FROM settings WHERE key='game_mode'",
@@ -4567,6 +4577,15 @@ pub(crate) struct RewardRates {
 }
 
 impl RewardRates {
+    fn daily_goal(&self, symbols: f64) -> ProgressReward {
+        let inflation = 1.0 + (self.level as f64 - 1.0) * 0.15;
+        ProgressReward {
+            kind: "daily_goal",
+            coins: rounded_increment(symbols * 0.2 * inflation * self.coins * self.set),
+            experience: rounded_increment(symbols * 2.0 * self.xp * self.set),
+        }
+    }
+
     fn from_buffs(
         gamer: &Map<String, Value>,
         buffs: &ActiveBuffs,
@@ -4634,23 +4653,49 @@ pub(crate) fn portable_rewards(
     length: usize,
     completion: Option<(f64, bool)>,
 ) -> Result<Vec<ProgressReward>, String> {
-    let seconds = iso_epoch_seconds(utc).ok_or("invalid_game_payload")? + offset * 60;
-    let local = format!(
-        "{}{}",
-        iso_timestamp_from_epoch(seconds).trim_end_matches('Z'),
-        &utc[19..]
-    );
-    let mut profile = pricing_gamer(base)?;
-    let gamer = &mut profile;
-    let rates = RewardRates::from_buffs(gamer, &active_buffs(gamer, &local, utc), |_, _, _| {});
+    let (mut profile, rates) = portable_rates(base, utc, offset)?;
     if let Some((total, stage)) = completion {
-        completion_rewards(gamer, total, if stage { 0.25 } else { 1.0 }, rates, length)
+        completion_rewards(
+            &mut profile,
+            total,
+            if stage { 0.25 } else { 1.0 },
+            rates,
+            length,
+        )
     } else {
         Ok((length > 0)
             .then(|| desktop_streak_reward(&rates, marker, length, 0))
             .into_iter()
             .collect())
     }
+}
+
+pub(crate) fn portable_daily_goal_reward(
+    base: &Value,
+    utc: &str,
+    offset: i64,
+    symbols: f64,
+) -> Result<ProgressReward, String> {
+    if !symbols.is_finite() || symbols <= 0.0 {
+        return Err("game_invalid_rule".into());
+    }
+    Ok(portable_rates(base, utc, offset)?.1.daily_goal(symbols))
+}
+
+fn portable_rates(
+    base: &Value,
+    utc: &str,
+    offset: i64,
+) -> Result<(Map<String, Value>, RewardRates), String> {
+    let seconds = iso_epoch_seconds(utc).ok_or("invalid_game_payload")? + offset * 60;
+    let local = format!(
+        "{}{}",
+        iso_timestamp_from_epoch(seconds).trim_end_matches('Z'),
+        &utc[19..]
+    );
+    let gamer = pricing_gamer(base)?;
+    let rates = RewardRates::from_buffs(&gamer, &active_buffs(&gamer, &local, utc), |_, _, _| {});
+    Ok((gamer, rates))
 }
 
 pub(crate) fn reward_offset(db: &Connection, now: &str) -> Result<i64, String> {
@@ -4714,12 +4759,44 @@ pub(crate) fn award_desktop_streak(
     }
     let date = json!({"__type__":"date","value":day});
     fields[streak_bonus_key(marker)] = date.clone();
+    mark_reward_day(gamer, marker, date);
+    Some(reward)
+}
+
+fn mark_reward_day(gamer: &mut Map<String, Value>, marker: &str, date: Value) {
     let days = gamer
         .entry("api_streak_reward_days")
         .or_insert_with(|| json!({}));
     if let Some(days) = days.as_object_mut() {
         days.insert(marker.into(), date);
+    } else {
+        *days = json!({ (marker): date });
     }
+}
+
+pub(crate) fn award_desktop_daily_goal(
+    rates: Option<&RewardRates>,
+    gamer: &mut Value,
+    key: &str,
+    day: &str,
+    symbols: f64,
+) -> Option<ProgressReward> {
+    let gamer = gamer.as_object_mut()?;
+    // A streak may have been earned earlier in the day through activity.
+    // Use a separate marker without extending the portable streak schema.
+    let marker = format!("goal:{key}");
+    if !symbols.is_finite()
+        || symbols <= 0.0
+        || !streak_reward_due(gamer, &Value::Null, &marker, day)
+    {
+        return None;
+    }
+    // Reaching the target with the game disabled consumes its one chance
+    // for the day, even if a later edit takes the text under the target.
+    mark_reward_day(gamer, &marker, json!({"__type__":"date","value":day}));
+    let reward = rates?.daily_goal(symbols);
+    add_number(gamer, "coins", reward.coins);
+    add_experience(gamer, reward.experience);
     Some(reward)
 }
 
@@ -4732,7 +4809,7 @@ pub(crate) fn settle_local_progress(
     delta: f64,
     mut rewards: Vec<ProgressReward>,
 ) -> Result<Option<GameCommandResponse>, String> {
-    if delta <= 0.0 || crate::daily_goals::portable_account(tx)? {
+    if (delta <= 0.0 && rewards.is_empty()) || crate::daily_goals::portable_account(tx)? {
         return Ok(None);
     }
     let savepoint = tx.savepoint().map_err(|e| e.to_string())?;
@@ -4751,15 +4828,17 @@ pub(crate) fn settle_local_progress(
         savepoint.commit().map_err(|e| e.to_string())?;
         return Ok(None);
     }
-    if let Some(reward) = apply_event(
-        &mut state,
-        "ProgressAdded",
-        event_id,
-        delta,
-        &Map::new(),
-        project_id,
-    )? {
-        rewards.insert(0, reward);
+    if delta > 0.0 {
+        if let Some(reward) = apply_event(
+            &mut state,
+            "ProgressAdded",
+            event_id,
+            delta,
+            &Map::new(),
+            project_id,
+        )? {
+            rewards.insert(0, reward);
+        }
     }
     let now = GameApplicationService::now(&savepoint).map_err(|e| e.to_string())?;
     append_progress_notifications(&mut state, event_id, &rewards, &now)
@@ -6588,6 +6667,37 @@ mod tests {
             .unwrap();
             assert_eq!(rewards.len(), expected);
         }
+    }
+
+    #[test]
+    fn daily_goal_uses_streak_rates_but_its_own_day_and_no_writing_boost() {
+        let db = streak_database();
+        let mut player = json!({"level":5,"coins":0.0,"exp":0.0,"writing_reward_bonus":0.5,
+            "cf":{"coins":{"value":1.5},"exp":{"value":1.25}},
+            "api_streak_reward_days":{"local:project:p":"2027-01-03"},
+            "cabinet_relics":MANUSCRIPT_PATH_RELICS});
+        let rates = RewardRates::current(&db, &player).unwrap();
+        let daily =
+            award_desktop_daily_goal(Some(&rates), &mut player, "project:p", "2027-01-03", 1000.0)
+                .unwrap();
+        // 200 × 1.6 × 1.5 × 1.03 and 2000 × 1.25 × 1.03.
+        assert_eq!((daily.coins, daily.experience), (494.4, 2575.0));
+        for day in ["2027-01-03", "2027-01-02"] {
+            assert!(
+                award_desktop_daily_goal(Some(&rates), &mut player, "project:p", day, 2000.0)
+                    .is_none()
+            );
+        }
+        assert_eq!(player["coins"], 494.4);
+        assert_eq!(player["writing_reward_bonus"], 0.5);
+        assert!(award_desktop_daily_goal(
+            Some(&rates),
+            &mut player,
+            "project:p",
+            "2027-01-04",
+            1000.0
+        )
+        .is_some());
     }
 
     #[test]

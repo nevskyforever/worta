@@ -5,6 +5,7 @@ import { addCircleOutline, chevronDownOutline, layersOutline, trashOutline } fro
 
 import FriendlyStatus from '@/components/settings/FriendlyStatus.vue'
 import { useLocaleStore } from '@/stores/locale'
+import { displayedStreak, maxActivitySymbols, validThreshold } from '@/core/progress/streakPreferences'
 import { normalizeProgressTotal } from '@/core/progress/calculations'
 import type { ProgressCreate, ProgressEntry, Project } from '@/types/api'
 import type { SyncSummary } from '@/types/integrations'
@@ -13,6 +14,7 @@ import { convertProjectUnit } from '@/utils/projectPlanning'
 const props = withDefaults(
   defineProps<{
     project: Project
+    activityThreshold?: number
     busy: boolean
     readOnly?: boolean
     submitting?: boolean
@@ -34,6 +36,7 @@ const selectedEntityId = defineModel<string>({ default: '' })
 const locale = useLocaleStore()
 const t = locale.translate
 const newTotal = ref('')
+const editedSymbols = ref('')
 const validationError = ref<string | null>(null)
 const validationSummary = ref<HTMLElement | null>(null)
 
@@ -56,6 +59,9 @@ const selectedStageId = computed(() =>
   selectedEntity.value.id === props.project.id ? undefined : selectedEntity.value.id,
 )
 const manualEntryLocked = computed(() => lifecycleReadOnly.value || selectedEntity.value.work_method !== 'manual')
+const canRecordEdit = computed(() => props.activityThreshold !== undefined && !manualEntryLocked.value
+  && props.project.status === 'активен' && selectedEntity.value.status === 'активен'
+  && !!displayedStreak(props.project, selectedStageId.value ? selectedEntity.value : null, props.activityThreshold))
 const textSymbols = computed(() => props.textSymbols[selectedEntity.value.id] ?? 0)
 const applicationMethod = computed(() => selectedEntity.value.work_method === 'app')
 const textTotal = computed(() => convertProjectUnit(textSymbols.value, 'symbols', selectedEntity.value.unit))
@@ -65,6 +71,29 @@ const hasTextSource = computed(() => applicationMethod.value
 
 function numberFrom(value: string | number): number {
   return Number(String(value).replace(',', '.'))
+}
+
+function emitProgress(total: number, edited?: number): void {
+  const heads = selectedEntity.value.progress_heads
+  emit('record', {
+    new_total: total,
+    stage_id: selectedStageId.value ?? null,
+    ...(heads === undefined ? {} : { expected_heads: [...heads] }),
+    ...(edited === undefined ? {} : { edited_symbols: edited }),
+  })
+}
+
+async function recordEdit(): Promise<void> {
+  if (props.busy || !canRecordEdit.value) return
+  const edited = numberFrom(editedSymbols.value)
+  if (!validThreshold(edited)) {
+    validationError.value = t('Укажите целое число символов от 1 до {max}.', { max: locale.formatNumber(maxActivitySymbols) })
+    await nextTick()
+    validationSummary.value?.focus()
+    return
+  }
+  validationError.value = null
+  emitProgress(selectedEntity.value.total, edited)
 }
 
 async function record(): Promise<void> {
@@ -84,7 +113,7 @@ async function record(): Promise<void> {
     validationSummary.value?.focus()
     return
   }
-  emit('record', { new_total: total, stage_id: selectedStageId.value ?? null,...(selectedEntity.value.progress_heads===undefined?{}:{expected_heads:[...selectedEntity.value.progress_heads]}) })
+  emitProgress(total)
 }
 
 function requestRemove(entry: ProgressEntry): void {
@@ -96,9 +125,10 @@ function requestRemove(entry: ProgressEntry): void {
 }
 
 watch(
-  () => [selectedEntity.value.id, selectedEntity.value.total] as const,
+  () => [selectedEntity.value.id, selectedEntity.value.total, entries.value[0]?.id] as const,
   ([, total]) => {
     newTotal.value = String(total)
+    editedSymbols.value = ''
     validationError.value = null
   },
   { immediate: true },
@@ -165,10 +195,19 @@ watch(
           </button>
         </div>
       </form>
+      <form v-if="canRecordEdit" class="progress-entry-form edit-entry" novalidate @submit.prevent="recordEdit">
+        <label for="progress-edited-symbols">
+          <span>{{ t('Отредактировано символов') }}</span>
+          <input id="progress-edited-symbols" v-model="editedSymbols" type="number" min="1"
+            :max="maxActivitySymbols" step="1" inputmode="numeric" :disabled="busy" aria-describedby="edit-entry-hint" />
+        </label>
+        <button class="nf-button nf-button--secondary" type="submit" :disabled="busy">{{ t('Записать редактуру') }}</button>
+        <small id="edit-entry-hint">{{ t('Запишите правки, если объём текста не изменился. Они учитываются только в активности.') }}</small>
+      </form>
       <div v-if="applicationMethod" class="progress-entry-form">
         <div class="progress-entry-heading"><h3>{{ t('Текст документа') }}</h3></div>
         <p>{{ t('В документе') }}: <strong>{{ locale.formatNumber(textSymbols, 0) }} {{ locale.formatUnit('symbols', textSymbols) }}</strong></p>
-        <p class="read-only-note">{{ hasTextSource ? t('Добавление записи доступно в редакторе текста.') : t('Текущий объём текста уже записан в прогрессе.') }}</p>
+        <p class="read-only-note">{{ hasTextSource || activityThreshold !== undefined ? t('Добавление записи доступно в редакторе текста.') : t('Текущий объём текста уже записан в прогрессе.') }}</p>
       </div>
 
       <div class="progress-feedback" aria-live="polite">
@@ -199,7 +238,10 @@ watch(
         <tbody>
           <tr v-for="entry in entries" :key="entry.id">
             <td>{{ locale.formatDate(entry.writing_day ?? entry.created_at) }}</td>
-            <td :class="entry.added < 0 ? 'negative-value' : 'positive-value'">
+            <td v-if="entry.edited_symbols && !entry.added">
+              {{ t('Редактура') }} · {{ locale.formatNumber(entry.edited_symbols, 0) }} {{ locale.formatUnit('symbols', entry.edited_symbols) }}
+            </td>
+            <td v-else :class="entry.added < 0 ? 'negative-value' : 'positive-value'">
               {{ entry.added > 0 ? '+' : '' }}{{ locale.formatNumber(entry.added, fractionDigits) }}
             </td>
             <td>{{ locale.formatNumber(entry.new_total, fractionDigits) }}</td>
@@ -230,6 +272,9 @@ watch(
 .read-only-note { padding: var(--nf-space-3); border-left: 0.25rem solid var(--nf-color-warning); border-radius: var(--nf-radius-sm); background: color-mix(in srgb, var(--nf-color-warning) 9%, var(--nf-color-surface)); color: var(--nf-color-text); }
 .progress-entry-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--nf-space-3); align-items: start; }
 .progress-entry-form { display: grid; gap: var(--nf-space-3); padding: var(--nf-space-4); border: 1px solid color-mix(in srgb, var(--nf-color-primary) 38%, var(--nf-color-border)); border-radius: var(--nf-radius-md); background: linear-gradient(135deg, var(--nf-color-surface), color-mix(in srgb, var(--nf-color-primary-soft) 45%, var(--nf-color-surface))); box-shadow: var(--nf-shadow-card); }
+.edit-entry { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+.edit-entry label { display: grid; gap: var(--nf-space-1); }
+.edit-entry small { grid-column: 1 / -1; color: var(--nf-color-text-muted); }
 .progress-entry-heading { display: flex; align-items: end; }
 .progress-entry-form h3 { margin: 0; color: var(--nf-color-primary); font-family: var(--nf-font-serif); font-size: 1.2rem; }
 .progress-entry-fields { display: grid; grid-template-columns: minmax(7rem, 0.8fr) minmax(9rem, 1fr) minmax(11rem, 1.3fr) auto; gap: var(--nf-space-3); align-items: end; }
@@ -271,7 +316,7 @@ watch(
 
 @media (max-width: 48rem) {
   .workspace-section-heading { align-items: stretch; flex-direction: column; }
-  .progress-entry-fields { grid-template-columns: 1fr; }
+  .progress-entry-fields, .edit-entry { grid-template-columns: 1fr; }
   .progress-stage-select { width: auto; }
 }
 </style>

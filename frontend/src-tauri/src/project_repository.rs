@@ -538,6 +538,7 @@ impl<'connection> ProjectsRepository<'connection> {
 
     pub fn delete_stage_storage(&mut self, stage_id: &str) -> Result<(), RepositoryError> {
         let transaction = self.connection.transaction()?;
+        crate::documents::delete_progress_text(&transaction, None, Some(stage_id))?;
         transaction.execute(
             "DELETE FROM document_bindings WHERE document_id IN (SELECT id FROM documents WHERE stage_id=?1)",
             [stage_id],
@@ -586,6 +587,7 @@ impl<'connection> ProjectsRepository<'connection> {
             "DELETE FROM notes WHERE project_id=?1 AND stage_id=?2",
             params![project_id, stage_id],
         )?;
+        crate::documents::delete_progress_text(&transaction, Some(project_id), Some(stage_id))?;
         transaction.execute(
             "DELETE FROM document_bindings WHERE document_id IN (SELECT id FROM documents WHERE stage_id=?1)",
             [stage_id],
@@ -632,6 +634,7 @@ impl<'connection> ProjectsRepository<'connection> {
             "DELETE FROM project_order WHERE project_id=?1",
             [project_id],
         )?;
+        crate::documents::delete_progress_text(&transaction, Some(project_id), None)?;
         transaction.execute(
             "DELETE FROM document_bindings WHERE document_id IN (SELECT id FROM documents WHERE project_id=?1)",
             [project_id],
@@ -712,6 +715,7 @@ impl<'connection> ProjectsRepository<'connection> {
             "DELETE FROM project_order WHERE project_id=?1",
             [project_id],
         )?;
+        crate::documents::delete_progress_text(&transaction, Some(project_id), None)?;
         transaction.execute(
             "DELETE FROM document_bindings WHERE document_id IN (SELECT id FROM documents WHERE project_id=?1)",
             [project_id],

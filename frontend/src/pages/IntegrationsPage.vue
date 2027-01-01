@@ -76,6 +76,7 @@ const selectedEntity = computed(() => {
 const localSyncAvailable = computed(() => capabilities.value?.local_file_sync === true)
 const tauriPickerAvailable = computed(() => currentPlatform() === 'tauri')
 const selectedProjectHasStages = computed(() => (selectedProject.value?.stages.length ?? 0) > 0)
+const sharedProject = computed(() => selectedProject.value?.name === 'Общий проект')
 const syncTargetReady = computed(
   () => Boolean(selectedProject.value) && (!selectedProjectHasStages.value || Boolean(selectedStageId.value)),
 )
@@ -561,10 +562,10 @@ onMounted(loadPage)
                   </select>
                 </label>
                 <label for="sync-stage">
-                  <span>{{ t('Проект или источник') }}</span>
+                  <span>{{ t(sharedProject ? 'Проект или источник' : 'Проект или этап') }}</span>
                   <select id="sync-stage" v-model="selectedStageId" :disabled="busy">
                     <option value="">
-                      {{ selectedProjectHasStages ? t('Выберите источник') : t('Весь проект') }}
+                      {{ selectedProjectHasStages ? t(sharedProject ? 'Выберите источник' : 'Выберите этап') : t('Весь проект') }}
                     </option>
                     <option
                       v-for="stage in selectedProject?.stages ?? []"
@@ -599,7 +600,7 @@ onMounted(loadPage)
                 </div>
 
                 <div v-if="selectedProjectHasStages && !selectedStageId" class="sync-warning" role="status">
-                  {{ t('Выберите источник. Источник подключается отдельно к каждому источнику проекта.') }}
+                  {{ t(sharedProject ? 'Выберите источник' : 'Выберите этап. Источник подключается отдельно к каждому этапу проекта.') }}
                 </div>
                 <div v-else-if="!entityWritable" class="sync-warning" role="status">
                   {{ t('Архивные и завершённые сущности доступны только для просмотра.') }}

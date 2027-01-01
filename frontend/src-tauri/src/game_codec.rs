@@ -742,7 +742,11 @@ pub fn validate(e: &Value) -> Result<()> {
     }
     exact(h, &keys)?;
     if !(e["version"] == 1
-        || (e["version"] == 23
+        || (project
+            && e["version"] == 24
+            && h["rule"] == "native-game-v1"
+            && e["action"]["kind"] == "writing")
+        || (matches!(e["version"].as_u64(), Some(23 | 24))
             && !project
             && matches!(
                 e["action"]["kind"].as_str(),
@@ -937,37 +941,87 @@ pub fn validate(e: &Value) -> Result<()> {
             )?;
         }
         (true, "writing") => {
-            exact(
-                a,
-                &[
-                    "kind",
-                    "progress_event_id",
-                    "progress_entity_id",
-                    "fact",
-                    "inspiration",
-                    "writing_bonus",
-                    "coin_coefficient",
-                    "experience_coefficient",
-                    "reward",
-                ],
-            )?;
-            let owner = progress_codec::scope_id(h["stage_id"].as_str());
-            if !uuid(&a["progress_event_id"]) || a["progress_entity_id"] != owner {
+            let activity = e["version"] == 24;
+            let mut keys = vec![
+                "kind",
+                "progress_event_id",
+                "progress_entity_id",
+                "fact",
+                "inspiration",
+                "writing_bonus",
+                "coin_coefficient",
+                "experience_coefficient",
+                "reward",
+            ];
+            if activity {
+                keys.extend(["activity_threshold", "rewards_enabled"]);
+                let threshold = &a["activity_threshold"];
+                if !a["rewards_enabled"].is_boolean()
+                    || (!threshold.is_null()
+                        && (!integer(threshold, 1_000_000_000) || threshold == 0))
+                {
+                    return bad();
+                }
+            }
+            if !uuid(&a["progress_event_id"]) {
                 return bad();
             }
+            if activity && a.get("stage_progress").is_some() {
+                keys.push("stage_progress");
+                let Some(refs) = a["stage_progress"].as_array() else {
+                    return bad();
+                };
+                if !h["stage_id"].is_null() || refs.is_empty() || refs.len() > 512 {
+                    return bad();
+                }
+                let mut previous = "";
+                let mut current = false;
+                for item in refs {
+                    exact(item, &["stage_id", "progress_event_id"])?;
+                    let stage = item["stage_id"].as_str().unwrap_or_default();
+                    if !id(&item["stage_id"])
+                        || !uuid(&item["progress_event_id"])
+                        || stage.encode_utf16().cmp(previous.encode_utf16()).is_le()
+                    {
+                        return bad();
+                    }
+                    previous = stage;
+                    if a["progress_entity_id"] == progress_codec::scope_id(Some(stage))
+                        && a["progress_event_id"] == item["progress_event_id"]
+                    {
+                        current = true;
+                    }
+                }
+                if !current {
+                    return bad();
+                }
+            } else if a["progress_entity_id"] != progress_codec::scope_id(h["stage_id"].as_str()) {
+                return bad();
+            }
+            exact(a, &keys)?;
             let f = &a["fact"];
-            exact(
-                f,
-                &[
-                    "entry_id",
-                    "new_total",
-                    "delta",
-                    "unit",
-                    "occurred_at",
-                    "writing_time",
-                    "writing_day",
-                ],
-            )?;
+            let mut fields = vec![
+                "entry_id",
+                "new_total",
+                "delta",
+                "unit",
+                "occurred_at",
+                "writing_time",
+                "writing_day",
+            ];
+            let delta = amount(&f["delta"], activity)?;
+            let edited = activity && f.get("edited_symbols").is_some();
+            if edited {
+                fields.push("edited_symbols");
+                if !integer(&f["edited_symbols"], 1_000_000_000)
+                    || f["edited_symbols"] == 0
+                    || i128::from(f["edited_symbols"].as_u64().unwrap_or(0)) * 1_000_000
+                        < delta.abs()
+                {
+                    return bad();
+                }
+            }
+            exact(f, &fields)?;
             if !id(&f["entry_id"])
                 || !matches!(
                     f["unit"].as_str(),
@@ -976,7 +1030,7 @@ pub fn validate(e: &Value) -> Result<()> {
                 || !day(&f["writing_day"])
                 || !time(&f["occurred_at"])
                 || !f["writing_time"].is_null()
-                || amount(&f["delta"], false)? <= 0
+                || (delta == 0 && !edited)
             {
                 return bad();
             }
@@ -1032,7 +1086,9 @@ pub fn validate(e: &Value) -> Result<()> {
                 return bad();
             }
             heads(&a[refs], e["version"] != 2)?;
-            if e["version"] == 23 && a[refs].as_array().is_none_or(|v| v.len() != 1) {
+            if matches!(e["version"].as_u64(), Some(23 | 24))
+                && a[refs].as_array().is_none_or(|v| v.len() != 1)
+            {
                 return bad();
             }
             if e["version"] == 2 {
@@ -1078,7 +1134,11 @@ pub fn validate(e: &Value) -> Result<()> {
                 "project_action_id",
                 "reward",
             ];
-            if e["version"] == 23 {
+            if matches!(e["version"].as_u64(), Some(23 | 24)) {
+                if e["version"] == 24 {
+                    keys.push("goal_symbols");
+                    amount(&a["goal_symbols"], false)?;
+                }
                 keys.extend(["streak_days", "utc_offset_minutes"]);
                 if !integer(&a["streak_days"], 4096)
                     || !a["utc_offset_minutes"]

@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { remainingToGoal } from '@/core/projects/calculations'
 import PhoneProjectActions from './PhoneProjectActions.vue'
 import { IonIcon } from '@ionic/vue'
-import { calendarClearOutline, documentTextOutline, layersOutline } from 'ionicons/icons'
+import { calendarClearOutline, createOutline, documentTextOutline, layersOutline } from 'ionicons/icons'
 import type { Project } from '@/types/api'
 import { useLocaleStore } from '@/stores/locale'
 import StreakBadge from '@/components/projects/StreakBadge.vue'
@@ -17,6 +17,7 @@ const props = defineProps<{
   detailEntity: Project
   isSharedProject: boolean
   displayedStreakEntity?: Project | null
+  activityThreshold?: number
   displayedStreakScope?: 'project' | 'stage'
   cloud?: boolean
   phone?: boolean
@@ -25,6 +26,8 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ open: [resource: 'texts' | 'notes' | 'maps', stage?: string] }>()
 const remaining = computed(() => remainingToGoal(props.detailEntity))
+const remainingToday = computed(() => props.detailEntity.today_goal === null || props.unknownTotal
+  ? null : Math.max(0, props.detailEntity.today_goal - props.detailEntity.total))
 const locale = useLocaleStore()
 const t = locale.translate
 const presentation = useProjectPresentation(() => props.detailEntity)
@@ -69,7 +72,23 @@ const presentation = useProjectPresentation(() => props.detailEntity)
   <section class="detail-facts" :class="{ compact: phone, tablet: cloud && !phone }" :aria-label="t('Сведения о проекте')">
     <div class="fact-card"><IonIcon :icon="calendarClearOutline" aria-hidden="true" /><span>{{ t('Срок') }}</span><strong>{{ locale.formatDate(detailEntity.deadline) }}</strong></div>
     <div class="fact-card"><IonIcon :icon="documentTextOutline" aria-hidden="true" /><span>{{ t('Записей прогресса') }}</span><strong>{{ unknownTotal ? '—' : locale.formatNumber(detailEntity.progress_entries.length, 0) }}</strong></div>
-    <div v-if="detailEntity.today_goal !== null" class="fact-card"><IonIcon :icon="layersOutline" aria-hidden="true" /><span>{{ t('Цель на сегодня') }}</span><strong>{{ locale.formatNumber(detailEntity.today_goal, project.unit === 'symbols' ? 0 : 2) }} {{ locale.formatUnit(detailEntity.unit, detailEntity.today_goal) }}</strong></div>
+    <div v-if="detailEntity.today_goal !== null" class="fact-card">
+      <IonIcon :icon="layersOutline" aria-hidden="true" /><span>{{ t('Цель на сегодня') }}</span>
+      <strong>{{ locale.formatNumber(detailEntity.today_goal, project.unit === 'symbols' ? 0 : 2) }} {{ locale.formatUnit(detailEntity.unit, detailEntity.today_goal) }}</strong>
+      <small v-if="remainingToday !== null">
+        <template v-if="remainingToday > 0">{{ t('Осталось') }} {{ locale.formatNumber(remainingToday, detailEntity.unit === 'symbols' ? 0 : 2) }} {{ locale.formatUnit(detailEntity.unit, remainingToday) }}</template>
+        <template v-else>{{ t('Цель выполнена') }}</template>
+      </small>
+    </div>
+    <div v-if="displayedStreakEntity && activityThreshold !== undefined" class="fact-card activity-today">
+      <IonIcon :icon="createOutline" aria-hidden="true" />
+      <span>{{ t('Активность сегодня') }}</span>
+      <strong>
+        {{ displayedStreakEntity.activity_today === undefined ? '—' : locale.formatNumber(displayedStreakEntity.activity_today, 0) }}
+        / {{ locale.formatNumber(activityThreshold, 0) }} {{ locale.formatUnit('symbols', activityThreshold) }}
+      </strong>
+      <small v-if="displayedStreakEntity.id !== detailEntity.id">{{ displayedStreakEntity.name }}</small>
+    </div>
     <StreakBadge
       v-if="displayedStreakEntity"
       class="detail-streak detail-streak--entity"
@@ -95,8 +114,10 @@ const presentation = useProjectPresentation(() => props.detailEntity)
 .detail-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--nf-space-3); margin-top: var(--nf-space-4); }
 .fact-card { display: grid; grid-template-columns: auto 1fr; gap: var(--nf-space-1) var(--nf-space-3); padding: var(--nf-space-4); border: 1px solid var(--nf-color-border); border-radius: var(--nf-radius-md); background: var(--nf-color-surface); }
 .fact-card ion-icon { grid-row: 1 / 3; align-self: center; color: var(--nf-color-accent); font-size: 1.35rem; }
+.fact-card small { grid-column: 2; overflow-wrap: anywhere; color: var(--nf-color-text-muted); }
 .fact-card span { color: var(--nf-color-text-muted); font-size: 0.75rem; }
 .fact-card strong { overflow: hidden; color: var(--nf-color-text); font-size: 0.92rem; text-overflow: ellipsis; white-space: nowrap; }
+.activity-today strong { white-space: normal; overflow-wrap: anywhere; }
 .detail-streak { width: 100%; border-radius: var(--nf-radius-md); }
 
 @media (max-width: 42rem) {

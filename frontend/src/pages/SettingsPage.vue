@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { writingDayIsoDate } from '@/utils/projectPlanning'
+import { maxActivitySymbols, validThreshold } from '@/core/progress/streakPreferences'
+import { announceDataChange, onDataChange } from '@/services/dataChanges'
 import { displayVersion } from '@/platform/displayVersion'
 import { webSettingsKey } from '@/platform/web/webSettingsAdapter'
 import { inject, computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
@@ -45,6 +48,8 @@ interface SettingsForm {
   game_mode: boolean
   inf_project: boolean
   global_streak: boolean
+  streak_mode: 'activity' | 'goal'
+  streak_min_symbols: number
   show_written_today_in_all_projects: boolean
   background_synch: boolean
 }
@@ -58,6 +63,8 @@ const GENERAL_KEYS: ReadonlyArray<keyof SettingsForm> = [
   'game_mode',
   'inf_project',
   'global_streak',
+  'streak_mode',
+  'streak_min_symbols',
   'show_written_today_in_all_projects',
 ]
 const DESKTOP_KEYS: ReadonlyArray<keyof SettingsForm> = ['background_synch']
@@ -91,11 +98,21 @@ const form = reactive<SettingsForm>({
   game_mode: false,
   inf_project: false,
   global_streak: false,
+  streak_mode: 'goal',
+  streak_min_symbols: 1,
   show_written_today_in_all_projects: false,
   background_synch: false,
 })
 
 const editable = computed(() => new Set<SettingKey>(response.value?.editable_keys ?? []))
+const pendingRuleDate = computed(() => {
+  const values = response.value?.values
+  if (!values?.streak_change_day || form.streak_mode !== originalValues.value.streak_mode
+    || form.streak_min_symbols !== originalValues.value.streak_min_symbols) return
+  const today = cloudSettings?.planningDay.value ?? values.streak_writing_day ?? writingDayIsoDate(values.start_day_time)
+  if (values.streak_change_day < today || !Number.isFinite(Date.parse(values.streak_change_day))) return
+  return new Date(Date.parse(values.streak_change_day) + 86_400_000).toISOString().slice(0, 10)
+})
 const isDesktop = computed(() => response.value?.platform === 'desktop')
 const updaterAvailable = computed(() => isDesktop.value && supportsUpdateChecks())
 const developerAvailable = computed(
@@ -138,6 +155,8 @@ function applySettings(settings: SettingsResponse): void {
   form.game_mode = booleanValue(values, 'game_mode')
   form.inf_project = booleanValue(values, 'inf_project')
   form.global_streak = booleanValue(values, 'global_streak')
+  form.streak_mode = values.streak_mode === 'activity' ? 'activity' : 'goal'
+  form.streak_min_symbols = validThreshold(values.streak_min_symbols) ? values.streak_min_symbols : 1
   form.show_written_today_in_all_projects = booleanValue(
     values,
     'show_written_today_in_all_projects',
@@ -206,15 +225,25 @@ function changedValues(): SettingsValues {
 
 async function saveSettings(): Promise<void> {
   if (!dirty.value || saving.value || refreshing.value || !currentSession()) return
+  if (!validThreshold(form.streak_min_symbols)) {
+    if (form.streak_mode === 'activity' && form.global_streak) {
+      error.value = t('Укажите целое число символов от 1 до {max}.', { max: locale.formatNumber(maxActivitySymbols) })
+      return
+    }
+    form.streak_min_symbols = Number(originalValues.value.streak_min_symbols)
+  }
   saving.value = true
   error.value = null
   savedMessage.value = ''
   try {
     const submitted = { ...form }
-    const settings = await adapter.update(changedValues())
+    const changes = changedValues()
+    const settings = await adapter.update(changes)
     if (!currentSession()) return
     await applyWithDraft(settings, submitted)
     if (!currentSession()) return
+    if (isDesktop.value && ('global_streak' in changes || 'streak_mode' in changes ||
+        'streak_min_symbols' in changes || 'start_day_time' in changes)) announceDataChange('game')
     notifications.setDurationSeconds(notificationDuration(settings.values))
     if (dirty.value) return
     savedMessage.value = t('Настройки сохранены.')
@@ -225,6 +254,8 @@ async function saveSettings(): Promise<void> {
         (saveError.code === 'preferences_changed' || saveError.code === 'server_changed')) {
       error.value = t('Не удалось сохранить изменения.')
       refreshPending = true
+    } else if (saveError instanceof Error && 'code' in saveError && saveError.code === 'game_readers_not_ready') {
+      error.value = t('Обновите все подключённые устройства.')
     } else error.value = t(apiErrorMessage(saveError))
   } finally {
     saving.value = false
@@ -239,11 +270,16 @@ async function checkForUpdates(): Promise<void> {
 function receiveDesktopSettings() {
   if (!cloudSettings) void loadSettings()
 }
+let stopDayChanges: (() => void) | undefined
 onMounted(() => {
   window.addEventListener('worta-settings-received', receiveDesktopSettings)
+  if (!cloudSettings) stopDayChanges = onDataChange(scope => {
+    if (scope === 'projects' && pendingRuleDate.value) void loadSettings()
+  })
   void loadSettings()
 })
 onBeforeUnmount(() => {
+  stopDayChanges?.()
   window.removeEventListener('worta-settings-received', receiveDesktopSettings)
   controller.abort()
 })
@@ -364,6 +400,25 @@ onBeforeUnmount(() => {
                 :label="t('Общий стрик')"
                 :description="t('Учитывает продуктивные дни по всем активным проектам.')"
               />
+              <div v-if="form.global_streak && editable.has('streak_mode')" class="select-grid streak-settings">
+                <label for="settings-streak-mode">
+                  <span>{{ t('Условие продления стрика') }}</span>
+                  <select id="settings-streak-mode" v-model="form.streak_mode" aria-describedby="streak-mode-hint">
+                    <option value="goal">{{ t('Выполнение дневной цели') }}</option>
+                    <option value="activity">{{ t('Ежедневная активность') }}</option>
+                  </select>
+                </label>
+                <label v-if="form.streak_mode === 'activity' && editable.has('streak_min_symbols')" for="settings-streak-min">
+                  <span>{{ t('Минимум символов за день') }}</span>
+                  <input id="settings-streak-min" v-model.number="form.streak_min_symbols" type="number" step="1"
+                    min="1" :max="maxActivitySymbols" inputmode="numeric" required aria-describedby="streak-mode-hint" />
+                </label>
+                <p id="streak-mode-hint">
+                  <template v-if="form.streak_mode === 'activity'">{{ t('Пишите или редактируйте текст даже без дедлайна. Выполнение дневной цели тоже продлевает стрик.') }} </template>
+                  <template v-if="pendingRuleDate">{{ t('Новое условие начнёт действовать {date} в {time}.', { date: locale.formatDate(pendingRuleDate), time: form.start_day_time }) }}</template>
+                  <template v-else>{{ t('Изменения вступят в силу со следующего писательского дня. Текущий стрик сохранится.') }}</template>
+                </p>
+              </div>
               <SettingToggle
                 v-if="editable.has('show_written_today_in_all_projects')"
                 id="settings-written-today"
@@ -638,6 +693,10 @@ onBeforeUnmount(() => {
   font-size: 0.82rem;
   font-weight: 700;
 }
+
+.streak-settings { padding-bottom: var(--nf-space-4); }
+.streak-settings p { grid-column: 1 / -1; margin: 0; color: var(--nf-color-text-muted); font-size: .85rem; line-height: 1.45; }
+.streak-settings label { min-width: 0; }
 
 .select-grid select,
 .select-grid input {

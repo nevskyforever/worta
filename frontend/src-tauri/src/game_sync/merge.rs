@@ -253,7 +253,9 @@ impl Plan {
             }
             let result = match self.effects.get(id).ok_or("game_parent_unknown")? {
                 // Prices and credited days depend on the exact selected history.
-                Effect::Reward(_) | Effect::Change(_) if node["version"] == 23 => {
+                Effect::Reward(_) | Effect::Change(_)
+                    if matches!(node["version"].as_u64(), Some(23 | 24)) =>
+                {
                     Err(CONFLICT.to_owned())
                 }
                 Effect::Reward(source) => {

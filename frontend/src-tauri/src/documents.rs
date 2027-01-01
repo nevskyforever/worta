@@ -277,6 +277,152 @@ fn symbols(value: &Value) -> usize {
     }
 }
 
+// Formatting, document revisions, archive timestamps and Scrivener binder
+// metadata are not changes to the manuscript. Match symbols() exactly.
+fn manuscript_text(value: &Value) -> String {
+    fn append(value: &Value, out: &mut String) {
+        if let Some(text) = value["text"].as_str() {
+            out.push_str(text);
+        }
+        if let Some(items) = value.as_array().or_else(|| value["content"].as_array()) {
+            for item in items {
+                append(item, out);
+            }
+        }
+    }
+    let mut text = String::new();
+    append(value, &mut text);
+    text
+}
+
+fn changed_symbols(before: &str, after: &str) -> u64 {
+    // Work in Unicode scalar values rather than bytes. Exclude an unchanged
+    // prefix/suffix first so inserting a letter never counts the shifted tail.
+    let prefix = before
+        .chars()
+        .zip(after.chars())
+        .take_while(|(a, b)| a == b)
+        .map(|(c, _)| c.len_utf8())
+        .sum::<usize>();
+    let (a, b) = (&before[prefix..], &after[prefix..]);
+    let suffix = a
+        .chars()
+        .rev()
+        .zip(b.chars().rev())
+        .take_while(|(a, b)| a == b)
+        .map(|(c, _)| c.len_utf8())
+        .sum::<usize>();
+    let (a, b) = (&a[..a.len() - suffix], &b[..b.len() - suffix]);
+    let (old, new) = (a.chars().count(), b.chars().count());
+    let matches = a.chars().zip(b.chars()).filter(|(x, y)| x == y).count();
+    let matches = if old != new {
+        matches.max(
+            a.chars()
+                .rev()
+                .zip(b.chars().rev())
+                .filter(|(x, y)| x == y)
+                .count(),
+        )
+    } else {
+        matches
+    };
+    (old.max(new) - matches) as u64
+}
+
+// Keep a single local comparison point per source. Only the resulting count
+// goes into progress facts. Never add the source text to a sync payload.
+fn comparison_key(document_id: &str, editor: bool) -> String {
+    let kind = if editor { "editor" } else { "external" };
+    format!("progress_text_v1:{kind}:{document_id}")
+}
+
+fn previous_text(db: &rusqlite::Connection, key: &str) -> Result<Option<String>, String> {
+    db.query_row(
+        "SELECT value_json FROM document_metadata WHERE key=?1",
+        [key],
+        |r| r.get::<_, String>(0),
+    )
+    .optional()
+    .map_err(|e| e.to_string())?
+    .map(|value| serde_json::from_str(&value).map_err(|e| e.to_string()))
+    .transpose()
+}
+
+fn set_comparison(db: &rusqlite::Connection, key: &str, text: &str) -> Result<(), String> {
+    db.execute(
+        "INSERT INTO document_metadata(key,value_json) VALUES(?1,?2)
+        ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",
+        params![key, serde_json::to_string(text).map_err(|e| e.to_string())?],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn clear_comparison(
+    db: &rusqlite::Connection,
+    document_id: &str,
+    editor: bool,
+) -> Result<(), String> {
+    db.execute(
+        "DELETE FROM document_metadata WHERE key=?1",
+        [comparison_key(document_id, editor)],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+// Also cover migrated Word/Scrivener sources without a documents row. Run
+// before deleting the owner, inside the repository's deletion transaction.
+pub(crate) fn delete_progress_text(
+    db: &rusqlite::Connection,
+    project: Option<&str>,
+    stage: Option<&str>,
+) -> rusqlite::Result<()> {
+    if project.is_none() && stage.is_none() {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    let mut query = db.prepare(
+        "SELECT p.id,NULL,d.id FROM projects p LEFT JOIN documents d
+            ON d.project_id=p.id AND d.stage_id IS NULL WHERE p.id=?1 AND ?2 IS NULL
+         UNION ALL SELECT s.project_id,s.id,d.id FROM stages s LEFT JOIN documents d
+            ON d.project_id=s.project_id AND d.stage_id=s.id
+            WHERE (?1 IS NULL OR s.project_id=?1) AND (?2 IS NULL OR s.id=?2)",
+    )?;
+    let ids = query.query_map(params![project, stage], |r| {
+        let project: String = r.get(0)?;
+        let stage: Option<String> = r.get(1)?;
+        Ok(r.get::<_, Option<String>>(2)?
+            .unwrap_or_else(|| stable_id(&scope_key(&project, stage.as_deref()))))
+    })?;
+    for id in ids {
+        let id = id?;
+        db.execute(
+            "DELETE FROM document_metadata WHERE key IN (?1,?2)",
+            params![comparison_key(&id, true), comparison_key(&id, false)],
+        )?;
+    }
+    Ok(())
+}
+
+// First autosave after recording: keep the previous text until the next
+// explicit progress action. Later autosaves must not replace the baseline.
+fn remember_editor_text(db: &rusqlite::Connection, document_id: &str) -> Result<(), String> {
+    let key = comparison_key(document_id, true);
+    let old = db
+        .query_row(
+            "SELECT content_json FROM documents WHERE id=?1
+        AND NOT EXISTS(SELECT 1 FROM document_metadata WHERE key=?2)",
+            params![document_id, key],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    if let Some(content) = old {
+        set_comparison(db, &key, &manuscript_text(&parse_content(content)?))?;
+    }
+    Ok(())
+}
+
 fn open() -> Result<(rusqlite::Connection, PathBuf), String> {
     let root = crate::sqlite_data_root()?;
     fs::create_dir_all(&root)
@@ -392,6 +538,9 @@ fn document_row(
         return Ok(None);
     };
     let content = parse_content(content_raw)?;
+    let pending = previous_text(connection, &comparison_key(&id, true))?.map_or(0, |baseline| {
+        changed_symbols(&baseline, &manuscript_text(&content))
+    });
     let extensions = parse_content(extensions_raw)?;
     let binding = connection
         .query_row(
@@ -449,6 +598,7 @@ fn document_row(
         "local_dirty": state == "local_changed" || state == "conflict",
         "word_dirty": state == "external_changed" || state == "conflict",
         "symbols": symbols(&content),
+        "pending_edited_symbols": pending,
         "has_content": symbols(&content) > 0,
     })))
 }
@@ -554,6 +704,7 @@ fn save_document_in_transaction(
     let (_, payload) = validate_scope(tx, &command.project_id, command.stage_id.as_deref())?;
     let scope = scope_key(&command.project_id, command.stage_id.as_deref());
     let document_id = document_id_for_scope(tx, &command.project_id, command.stage_id.as_deref())?;
+    remember_editor_text(tx, &document_id)?;
     let timestamp = now();
     let title = payload
         .get("name")
@@ -613,7 +764,7 @@ pub fn record_document_progress(command: DocumentProgressCommand) -> Result<Valu
     if matches!(payload["status"].as_str(), Some("в архиве" | "завершен")) {
         return Err("Архивные и завершённые сущности доступны только для просмотра.".to_string());
     }
-    let document = if let Some(content) = command.content {
+    let mut document = if let Some(content) = command.content {
         save_document_in_transaction(
             &tx,
             DocumentSaveCommand {
@@ -635,13 +786,6 @@ pub fn record_document_progress(command: DocumentProgressCommand) -> Result<Valu
             .and_then(Value::as_str)
             .unwrap_or("symbols"),
     )?;
-    let previous = payload.get("total").and_then(Value::as_f64).unwrap_or(0.0);
-    if (total - previous).abs() < 0.009 {
-        tx.commit().map_err(|e| e.to_string())?;
-        return Ok(
-            serde_json::json!({"changed":false,"symbols":symbol_count,"progress":null,"document":document}),
-        );
-    }
     let document_id = document
         .get("document_id")
         .and_then(Value::as_str)
@@ -659,10 +803,15 @@ pub fn record_document_progress(command: DocumentProgressCommand) -> Result<Valu
         &source_key,
         &now(),
         None,
-        Some(revision),
-        None,
+        ProgressSource::Editor {
+            revision,
+            edited: document["pending_edited_symbols"]
+                .as_u64()
+                .unwrap_or_default(),
+        },
     )?;
     tx.commit().map_err(|e| e.to_string())?;
+    document["pending_edited_symbols"] = 0.into();
     let project = crate::project_payload(&mut connection, &command.project_id)?;
     Ok(serde_json::json!({
         "changed": !entry.is_null(),
@@ -738,6 +887,8 @@ pub fn delete_document(scope: DocumentScope) -> Result<(), String> {
     validate_scope(&connection, &scope.project_id, scope.stage_id.as_deref())?;
     let id = document_id_for_scope(&connection, &scope.project_id, scope.stage_id.as_deref())?;
     let tx = connection.transaction().map_err(|e| e.to_string())?;
+    clear_comparison(&tx, &id, true)?;
+    clear_comparison(&tx, &id, false)?;
     if crate::document_sync::normal(
         &tx,
         &scope.project_id,
@@ -1091,6 +1242,7 @@ pub fn accept_external(command: DocumentExternalAcceptCommand) -> Result<Value, 
     }
     let timestamp = now();
     let tx = connection.transaction().map_err(|e| e.to_string())?;
+    remember_editor_text(&tx, &document_id)?;
     let mut canonical = crate::document_sync::source(&tx, &command.project_id, &document_id)
         .map_err(|e| e.to_string())?;
     if !canonical.is_null() {
@@ -1124,14 +1276,13 @@ pub fn accept_external(command: DocumentExternalAcceptCommand) -> Result<Value, 
         )?
         .ok_or_else(|| "document_missing".into());
     }
+    tx.execute(
+        "UPDATE documents SET content_json=?,updated_at=?,revision=revision+1 WHERE id=?",
+        params![command.content.to_string(), timestamp, document_id],
+    )
+    .map_err(|error| error.to_string())?;
+    tx.execute("UPDATE document_bindings SET last_external_hash=?,last_synced_hash=?,last_synced_revision=(SELECT revision FROM documents WHERE id=?),last_synced_at=?,sync_state='synced',expected_external_hash=? WHERE document_id=?", params![command.source_hash, command.source_hash, document_id, timestamp, command.source_hash, document_id]).map_err(|error| error.to_string())?;
     tx.commit().map_err(|e| e.to_string())?;
-    connection
-        .execute(
-            "UPDATE documents SET content_json=?,updated_at=?,revision=revision+1 WHERE id=?",
-            params![command.content.to_string(), timestamp, document_id],
-        )
-        .map_err(|error| error.to_string())?;
-    connection.execute("UPDATE document_bindings SET last_external_hash=?,last_synced_hash=?,last_synced_revision=(SELECT revision FROM documents WHERE id=?),last_synced_at=?,sync_state='synced',expected_external_hash=? WHERE document_id=?", params![command.source_hash, command.source_hash, document_id, timestamp, command.source_hash, document_id]).map_err(|error| error.to_string())?;
     document_row(
         &connection,
         &command.project_id,
@@ -1170,29 +1321,22 @@ pub fn import_word(command: WordImportCommand) -> Result<WordImportResult, Strin
             .and_then(Value::as_str)
             .unwrap_or("symbols");
         let total = normalize_total(symbols as f64, unit)?;
-        let previous = payload.get("total").and_then(Value::as_f64).unwrap_or(0.0);
-        if (total - previous).abs() >= 0.009 {
-            let (project, entry, feedback) = record_sync_progress(
-                &mut connection,
-                project_id,
-                command.stage_id.as_deref(),
-                total,
-                &hash,
-                &now(),
-                None,
-            )?;
-            (
-                Some(project.clone()),
-                Some(progress_result_with_feedback(project, entry, feedback)),
-                true,
-            )
-        } else {
-            (
-                Some(crate::project_payload(&mut connection, project_id)?),
-                None,
-                false,
-            )
-        }
+        let (project, entry, feedback) = record_sync_progress(
+            &mut connection,
+            project_id,
+            command.stage_id.as_deref(),
+            total,
+            &hash,
+            &now(),
+            None,
+            &manuscript_text(&content),
+        )?;
+        let changed = !entry.is_null();
+        (
+            Some(project.clone()),
+            changed.then(|| progress_result_with_feedback(project, entry, feedback)),
+            changed,
+        )
     } else {
         (None, None, false)
     };
@@ -1493,6 +1637,9 @@ pub fn configure_sync(command: SyncConfigureCommand) -> Result<SyncSummary, Stri
         }
         _ => return Err("Неизвестный тип синхронизации.".to_string()),
     };
+    // Capture the text at attachment, before a possible equal-length edit
+    // between choosing the source and running the first comparison.
+    let (baseline, _) = sync_source(&command.sync_type, &path, source_id.as_deref())?;
     let timestamp = now();
     let tx = connection
         .transaction()
@@ -1522,6 +1669,7 @@ pub fn configure_sync(command: SyncConfigureCommand) -> Result<SyncSummary, Stri
         ).map_err(|error| error.to_string())?;
         document_id
     };
+    set_comparison(&tx, &comparison_key(&document_id, false), &baseline)?;
     tx.execute(
         "INSERT INTO document_bindings(id,document_id,binding_type,external_path,source_id,last_synced_revision,sync_state,payload_json) VALUES(?1,?2,?3,?4,?5,0,'external_changed',?6) ON CONFLICT(document_id) DO UPDATE SET binding_type=excluded.binding_type,external_path=excluded.external_path,source_id=excluded.source_id,sync_state='external_changed',payload_json=excluded.payload_json",
         params![binding_id(&document_id), document_id, command.sync_type, path.to_string_lossy(), source_id, serde_json::json!({"configured_at": timestamp}).to_string()],
@@ -1609,28 +1757,31 @@ pub fn remove_sync(command: SyncScopeCommand) -> Result<SyncSummary, String> {
         &command.project_id,
         command.stage_id.as_deref(),
     )?;
+    let document_id = document_id_for_scope(
+        &connection,
+        &command.project_id,
+        command.stage_id.as_deref(),
+    )?;
     if external_reattach::connected(&connection, &command.project_id)? {
-        connection
-            .execute(
-                "DELETE FROM project_bindings WHERE id=?1",
-                [external_reattach::project_binding_id(
-                    &command.project_id,
-                    command.stage_id.as_deref(),
-                )],
-            )
-            .map_err(|e| e.to_string())?;
+        let tx = connection.transaction().map_err(|e| e.to_string())?;
+        clear_comparison(&tx, &document_id, false)?;
+        tx.execute(
+            "DELETE FROM project_bindings WHERE id=?1",
+            [external_reattach::project_binding_id(
+                &command.project_id,
+                command.stage_id.as_deref(),
+            )],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
         return sync_summary(
             &connection,
             &command.project_id,
             command.stage_id.as_deref(),
         );
     }
-    let document_id = document_id_for_scope(
-        &connection,
-        &command.project_id,
-        command.stage_id.as_deref(),
-    )?;
     let tx = connection.transaction().map_err(|e| e.to_string())?;
+    clear_comparison(&tx, &document_id, false)?;
     tx.execute(
         "DELETE FROM document_bindings WHERE document_id=?",
         [document_id],
@@ -1661,11 +1812,11 @@ fn sync_source(
     binding_type: &str,
     path: &Path,
     source_id: Option<&str>,
-) -> Result<(usize, String), String> {
+) -> Result<(String, String), String> {
     if binding_type == "word" {
         let source = read_stable_source(path)?;
-        let symbols = parse_docx(&source.bytes)?.1;
-        return Ok((symbols, source.hash));
+        let content = parse_docx(&source.bytes)?.0;
+        return Ok((manuscript_text(&content), source.hash));
     }
     if binding_type == "scrivener" {
         let item_id = source_id.ok_or_else(|| "Документ Scrivener не выбран.".to_string())?;
@@ -1681,7 +1832,7 @@ fn sync_source(
         let content = read_scrivener_item(path, item_id)?;
         let mut hash_input = xml.bytes;
         hash_input.extend_from_slice(&content);
-        return Ok((count_rtf_symbols(&content), sha256(&hash_input)));
+        return Ok((rtf_text(&content), sha256(&hash_input)));
     }
     Err("Неизвестный тип синхронизации.".to_string())
 }
@@ -1718,8 +1869,7 @@ pub fn run_sync(command: SyncScopeCommand) -> Result<SyncRunResult, String> {
     if let Some(id) = legacy_id {
         return run_legacy_sync(&mut connection, command, &payload, binding, &id);
     }
-    let (symbols, hash) = match sync_source(&binding.0, Path::new(&binding.1), binding.2.as_deref())
-    {
+    let (text, hash) = match sync_source(&binding.0, Path::new(&binding.1), binding.2.as_deref()) {
         Ok(result) => result,
         Err(error) if !Path::new(&binding.1).exists() => {
             connection
@@ -1732,6 +1882,7 @@ pub fn run_sync(command: SyncScopeCommand) -> Result<SyncRunResult, String> {
         }
         Err(error) => return Err(error),
     };
+    let symbols = text.chars().count();
     if binding.0 == "scrivener" {
         // Scrivener provides a read-only text count, independent of the revision
         // of any draft previously stored in the editor.
@@ -1739,7 +1890,7 @@ pub fn run_sync(command: SyncScopeCommand) -> Result<SyncRunResult, String> {
             symbols as f64,
             payload["unit"].as_str().unwrap_or("symbols"),
         )?;
-        return record_source_total(&mut connection, command, symbols, total, &hash, None);
+        return record_source_total(&mut connection, command, &text, total, &hash, None);
     }
     let previous_hash: Option<String> = connection
         .query_row(
@@ -1779,9 +1930,7 @@ pub fn run_sync(command: SyncScopeCommand) -> Result<SyncRunResult, String> {
             .and_then(Value::as_str)
             .unwrap_or("symbols"),
     )?;
-    let previous = payload.get("total").and_then(Value::as_f64).unwrap_or(0.0);
-    let changed = (total - previous).abs() >= 0.009;
-    let progress = if changed && previous_hash.as_deref() != Some(hash.as_str()) {
+    let progress = if previous_hash.as_deref() != Some(hash.as_str()) {
         let (project, entry, feedback) = record_sync_progress(
             &mut connection,
             &command.project_id,
@@ -1790,6 +1939,7 @@ pub fn run_sync(command: SyncScopeCommand) -> Result<SyncRunResult, String> {
             &hash,
             &now(),
             None,
+            &text,
         )?;
         if internal_changed {
             connection
@@ -1799,8 +1949,12 @@ pub fn run_sync(command: SyncScopeCommand) -> Result<SyncRunResult, String> {
                 )
                 .map_err(|error| error.to_string())?;
         }
-        Some(progress_result_with_feedback(project, entry, feedback))
+        (!entry.is_null()).then(|| progress_result_with_feedback(project, entry, feedback))
     } else {
+        let key = comparison_key(&document_id, false);
+        if previous_text(&connection, &key)?.is_none() {
+            set_comparison(&connection, &key, &text)?;
+        }
         let state = if internal_changed {
             "local_changed"
         } else {
@@ -1815,7 +1969,7 @@ pub fn run_sync(command: SyncScopeCommand) -> Result<SyncRunResult, String> {
         None
     };
     Ok(SyncRunResult {
-        changed: changed && progress.is_some(),
+        changed: progress.is_some(),
         symbols,
         sync: sync_summary(
             &connection,
@@ -1834,15 +1988,16 @@ fn run_legacy_sync(
     id: &str,
 ) -> Result<SyncRunResult, String> {
     let (kind, path, source_id, _, _) = binding;
-    let (symbols, hash) = sync_source(&kind, Path::new(&path), source_id.as_deref())?;
+    let (text, hash) = sync_source(&kind, Path::new(&path), source_id.as_deref())?;
+    let symbols = text.chars().count();
     let total = normalize_total(symbols as f64, entity["unit"].as_str().unwrap_or("symbols"))?;
-    record_source_total(db, scope, symbols, total, &hash, Some(id))
+    record_source_total(db, scope, &text, total, &hash, Some(id))
 }
 
 fn record_source_total(
     db: &mut rusqlite::Connection,
     scope: SyncScopeCommand,
-    symbols: usize,
+    text: &str,
     total: f64,
     hash: &str,
     legacy_id: Option<&str>,
@@ -1856,10 +2011,11 @@ fn record_source_total(
         &now(),
         None,
         legacy_id,
+        text,
     )?;
     Ok(SyncRunResult {
         changed: !entry.is_null(),
-        symbols,
+        symbols: text.chars().count(),
         sync: sync_summary(db, &scope.project_id, scope.stage_id.as_deref())?,
         progress: (!entry.is_null())
             .then(|| progress_result_with_feedback(project, entry, feedback)),
@@ -2957,7 +3113,12 @@ fn read_scrivener_item(root: &Path, item_id: &str) -> Result<Vec<u8>, String> {
     Err("Документ Scrivener не содержит текста.".to_string())
 }
 
+#[cfg(test)]
 fn count_rtf_symbols(bytes: &[u8]) -> usize {
+    rtf_text(bytes).chars().count()
+}
+
+fn rtf_text(bytes: &[u8]) -> String {
     #[derive(Clone, Copy)]
     struct Group {
         destination: bool,
@@ -2972,13 +3133,14 @@ fn count_rtf_symbols(bytes: &[u8]) -> usize {
     };
     let mut groups = Vec::new();
     let mut index = 0;
-    let mut count = 0;
+    let mut text = String::new();
     let mut fallback = 0;
-    let mut high_surrogate = false;
+    let mut high_surrogate = None;
 
     while let Some(&byte) = bytes.get(index) {
         index += 1;
         let mut unicode = None;
+        let mut visible = char::from(byte);
         match byte {
             b'{' => {
                 groups.push(group);
@@ -3010,9 +3172,15 @@ fn count_rtf_symbols(bytes: &[u8]) -> usize {
                         if !hex.iter().all(u8::is_ascii_hexdigit) {
                             continue;
                         }
+                        visible = char::from(
+                            u8::from_str_radix(std::str::from_utf8(hex).unwrap(), 16).unwrap(),
+                        );
                         index += 2;
                     }
-                    b'\\' | b'{' | b'}' | b'~' | b'_' | b'-' => {}
+                    b'\\' | b'{' | b'}' => visible = char::from(control),
+                    b'~' => visible = '\u{a0}',
+                    b'_' => visible = '\u{2011}',
+                    b'-' => visible = '\u{ad}',
                     c if c.is_ascii_alphabetic() => {
                         let start = index - 1;
                         while bytes.get(index).is_some_and(u8::is_ascii_alphabetic) {
@@ -3057,9 +3225,18 @@ fn count_rtf_symbols(bytes: &[u8]) -> usize {
                                 let Some(number) = number else { continue };
                                 unicode = Some(number as u16);
                             }
-                            b"par" | b"line" | b"tab" | b"cell" | b"row" | b"emdash"
-                            | b"endash" | b"bullet" | b"lquote" | b"rquote" | b"ldblquote"
-                            | b"rdblquote" | b"enspace" | b"emspace" | b"qmspace" => {}
+                            b"par" | b"line" | b"row" => visible = '\n',
+                            b"tab" | b"cell" => visible = '\t',
+                            b"emdash" => visible = '—',
+                            b"endash" => visible = '–',
+                            b"bullet" => visible = '•',
+                            b"lquote" => visible = '‘',
+                            b"rquote" => visible = '’',
+                            b"ldblquote" => visible = '“',
+                            b"rdblquote" => visible = '”',
+                            b"enspace" => visible = '\u{2002}',
+                            b"emspace" => visible = '\u{2003}',
+                            b"qmspace" => visible = '\u{2005}',
                             _ => continue,
                         }
                     }
@@ -3077,10 +3254,12 @@ fn count_rtf_symbols(bytes: &[u8]) -> usize {
                     4
                 };
                 let start = index - 1;
-                if bytes
+                if let Some(ch) = bytes
                     .get(start..start + width)
-                    .is_some_and(|value| std::str::from_utf8(value).is_ok())
+                    .and_then(|value| std::str::from_utf8(value).ok())
+                    .and_then(|value| value.chars().next())
                 {
+                    visible = ch;
                     index = start + width;
                 }
             }
@@ -3090,19 +3269,32 @@ fn count_rtf_symbols(bytes: &[u8]) -> usize {
         if let Some(unit) = unicode {
             fallback = group.fallback_width;
             if !group.destination && !group.hidden_text {
-                if !high_surrogate || !(0xdc00..=0xdfff).contains(&unit) {
-                    count += 1;
+                if let Some(high) = high_surrogate
+                    .take()
+                    .filter(|_| (0xdc00..=0xdfff).contains(&unit))
+                {
+                    text.pop();
+                    text.push(
+                        char::decode_utf16([high, unit])
+                            .next()
+                            .unwrap()
+                            .unwrap_or(char::REPLACEMENT_CHARACTER),
+                    );
+                } else {
+                    text.push(
+                        char::from_u32(u32::from(unit)).unwrap_or(char::REPLACEMENT_CHARACTER),
+                    );
+                    high_surrogate = (0xd800..=0xdbff).contains(&unit).then_some(unit);
                 }
-                high_surrogate = (0xd800..=0xdbff).contains(&unit);
             }
         } else if fallback > 0 {
             fallback -= 1;
         } else if !group.destination && !group.hidden_text {
-            count += 1;
-            high_surrogate = false;
+            text.push(visible);
+            high_surrogate = None;
         }
     }
-    count
+    text
 }
 
 #[cfg(test)]
@@ -3391,6 +3583,123 @@ mod tests {
     }
 
     #[test]
+    fn activity_streak_counts_saved_edits_and_awards_the_plan_later() {
+        use serde_json::json;
+        let root = new_document_root();
+        let result = crate::with_test_sqlite_root(&root, || -> Result<(), String> {
+            let (db, _) = open()?;
+            crate::initialize_fresh_desktop_database(&db, &root)?;
+            let project = json!({"id":"p","name":"Book","status":"активен","work_method":"app",
+                "unit":"symbols","goal":1000,"deadline":"2027-01-10","personal_goal":100,
+                "total":0,"streak_enabled":true});
+            db.execute(
+                "INSERT INTO projects(id,name,goal,infinite,unit,status,payload_json)
+                VALUES('p','Book',1000,0,'symbols','активен',?1)",
+                [project.to_string()],
+            )
+            .unwrap();
+            db.execute_batch(r#"INSERT INTO project_order VALUES('p',0);
+                INSERT INTO settings(key,value_json) VALUES('global_streak','true'),('game_mode','false'),
+                    ('streak_mode','"activity"'),('streak_min_symbols','5'),('start_day_time','"04:00:00"');"#).unwrap();
+            let clock = |time| {
+                db.execute(
+                    "UPDATE game_state SET payload_json=json_set(payload_json,
+                    '$.game.extensions.developer_clock',json(?1)) WHERE id=1",
+                    [json!({"datetime":time,"enabled":true}).to_string()],
+                )
+                .unwrap();
+            };
+            let content = |text: &str| {
+                json!({"type":"doc","content":[
+                {"type":"paragraph","content":[{"type":"text","text":text}]}]})
+            };
+            let record = |text: Option<&str>| {
+                record_document_progress(DocumentProgressCommand {
+                    project_id: "p".into(),
+                    stage_id: None,
+                    expected_heads: None,
+                    content: text.map(content),
+                })
+            };
+            clock("2027-01-02T03:59:59");
+            let first = record(Some(&"а".repeat(100)))?;
+            assert_eq!(first["progress"]["entry"]["writing_day"], "2027-01-01");
+            assert_eq!(first["progress"]["project"]["streak_length"], 1);
+            assert!(first["progress"]["game"].is_null());
+
+            clock("2027-01-02T04:00:00");
+            db.execute(
+                "UPDATE settings SET value_json='true' WHERE key='game_mode'",
+                [],
+            )
+            .unwrap();
+            let edit = |s: &str| {
+                save_document(DocumentSaveCommand {
+                    project_id: "p".into(),
+                    stage_id: None,
+                    expected_heads: None,
+                    content: content(s),
+                })
+            };
+            assert_eq!(
+                edit(&format!("я{}", "а".repeat(99)))?["pending_edited_symbols"],
+                1
+            );
+            assert_eq!(
+                edit(&format!("я{}📚", "а".repeat(98)))?["pending_edited_symbols"],
+                2
+            );
+            assert_eq!(
+                document_row(&db, "p", None)?.unwrap()["pending_edited_symbols"],
+                2
+            );
+            let edited = record(None)?;
+            assert_eq!(edited["document"]["pending_edited_symbols"], 0);
+            assert_eq!(
+                document_row(&db, "p", None)?.unwrap()["pending_edited_symbols"],
+                0
+            );
+            let entry = &edited["progress"]["entry"];
+            assert_eq!(entry["edited_symbols"], 2);
+            assert_eq!(entry["added_symbols"], 0.0);
+            assert_eq!(edited["progress"]["project"]["activity_today"], 2.0);
+            assert_eq!(edited["progress"]["project"]["added_today"], 0.0);
+            assert_eq!(edited["progress"]["project"]["streak_status"], "Active");
+            assert!(record(None)?["progress"].is_null());
+
+            let removed = record(Some(&format!("я{}", "а".repeat(96))))?;
+            assert_eq!(removed["progress"]["project"]["activity_today"], 5.0);
+            assert_eq!(removed["progress"]["project"]["added_today"], -3.0);
+            assert_eq!(
+                removed["progress"]["game"]["result"]["progress_rewards"],
+                json!([
+                    {"kind":"local_streak_continued","coins":20.0,"experience":200.0},
+                    {"kind":"global_streak_continued","coins":20.0,"experience":2000.0}
+                ])
+            );
+            let reached = record(Some(&format!("я{}", "а".repeat(199))))?;
+            assert_eq!(
+                reached["progress"]["game"]["result"]["progress_rewards"],
+                json!([
+                    {"kind":"writing","coins":10.3,"experience":515.0},
+                    {"kind":"daily_goal","coins":20.0,"experience":200.0}
+                ])
+            );
+            record(Some(&format!("я{}", "а".repeat(198))))?;
+            let again = record(Some(&format!("я{}", "а".repeat(199))))?;
+            assert_eq!(
+                again["progress"]["game"]["result"]["progress_rewards"],
+                json!([
+                    {"kind":"writing","coins":0.1,"experience":5.0}
+                ])
+            );
+            Ok(())
+        });
+        fs::remove_dir_all(root).unwrap();
+        result.unwrap();
+    }
+
+    #[test]
     fn stage_document_daily_goal_keeps_legacy_history_and_records_each_writing_day_once() {
         use serde_json::json;
 
@@ -3533,12 +3842,13 @@ mod tests {
                 &json!([
                     {"kind":"writing","coins":4.0,"experience":200.0},
                     {"kind":"local_streak_continued","coins":30.0,"experience":300.0},
+                    {"kind":"daily_goal","coins":1.0,"experience":10.0},
                     {"kind":"global_streak_continued","coins":30.0,"experience":3000.0}
                 ])
             );
             assert_eq!(
                 result["progress"]["game"]["state"]["profile"]["coins"],
-                106.0
+                107.0
             );
             let (mut db, _) = open()?;
             assert_eq!(crate::game::process_pending_events(&mut db, 100)?.failed, 0);
@@ -3556,7 +3866,7 @@ mod tests {
                 "freeze"
             );
             assert_eq!(frozen["gamer"]["items"]["Предметы"]["Заморозка"], 0);
-            assert_eq!(frozen["gamer"]["coins"], 106.0);
+            assert_eq!(frozen["gamer"]["coins"], 107.0);
             drop(db);
             let same_day = record(41)?;
             assert_eq!(
@@ -3574,11 +3884,61 @@ mod tests {
                 "Lose 3 Start"
             );
             assert_eq!(restarted["gamer"]["health"], 85.0);
-            assert_eq!(restarted["gamer"]["coins"], 127.0);
+            assert_eq!(restarted["gamer"]["coins"], 129.0);
             Ok(())
         });
         fs::remove_dir_all(root).unwrap();
         result.unwrap();
+    }
+
+    #[test]
+    fn word_equal_length_replacement_starts_a_streak_without_text_rewards() {
+        use serde_json::json;
+        let root = tempfile::tempdir().unwrap();
+        crate::with_test_sqlite_root(root.path(), || -> Result<(), String> {
+            let (mut db, _) = open()?;
+            crate::initialize_fresh_desktop_database(&db, root.path())?;
+            let project = json!({"id":"p","name":"Book","status":"активен","work_method":"sync",
+                "unit":"symbols","total":3,"infinite":true,"streak_enabled":true});
+            db.execute("INSERT INTO projects(id,name,infinite,unit,status,payload_json)
+                VALUES('p','Book',1,'symbols','активен',?1)", [project.to_string()]).unwrap();
+            db.execute_batch(r#"INSERT INTO project_order VALUES('p',0);
+                INSERT INTO settings(key,value_json) VALUES('global_streak','true'),('game_mode','true'),
+                    ('streak_mode','"activity"');"#).unwrap();
+            let path = root.path().join("Book.docx");
+            let write = |text:&str, bold:bool| {
+                let mut run = json!({"type":"text","text":text});
+                if bold { run["marks"] = json!([{"type":"bold"}]); }
+                let content = json!({"type":"doc","content":[{"type":"paragraph","content":[run]}]});
+                fs::write(&path,build_docx(&content).unwrap()).unwrap();
+            };
+            write("дом",false);
+            configure_sync(SyncConfigureCommand {
+                project_id: "p".into(),stage_id: None,sync_type:"word".into(),
+                path:path.to_string_lossy().into_owned(),item_id:None,
+            })?;
+            let sync = || run_sync(SyncScopeCommand {project_id:"p".into(),stage_id:None});
+            write("том",true);
+            let progress = sync()?.progress.unwrap();
+            assert_eq!(progress["entry"]["added_symbols"],0.0);
+            assert_eq!(progress["entry"]["edited_symbols"],1);
+            assert_eq!(progress["project"]["activity_today"],1.0);
+            assert_eq!(progress["project"]["streak_length"],1);
+            assert_eq!(progress["game"]["result"]["progress_rewards"],json!([
+                {"kind":"local_streak_started","coins":50.0,"experience":0.0},
+                {"kind":"global_streak_started","coins":50.0,"experience":0.0}
+            ]));
+            write("том",false);
+            assert!(!sync()?.changed);
+            assert!(!sync()?.changed);
+            let snapshots = |connection: &rusqlite::Connection| {
+                connection.query_row("SELECT COUNT(*) FROM document_metadata WHERE key GLOB 'progress_text_v1:*'",[],|r|r.get::<_,usize>(0)).unwrap()
+            };
+            assert_eq!(snapshots(&db),1);
+            crate::project_repository::ProjectsRepository::new(&mut db).delete_project_with_notes("p").unwrap();
+            assert_eq!(snapshots(&db),0);
+            Ok(())
+        }).unwrap();
     }
 
     #[test]
@@ -3704,10 +4064,26 @@ mod tests {
             )
             .map_err(|e| e.to_string())?;
             crate::delete_progress_in_connection(&mut db, "book".into(), entry, None)?;
+            db.execute(
+                "UPDATE game_state SET payload_json=json_set(payload_json,
+                '$.game.extensions.developer_clock',json(?1)) WHERE id=1",
+                [
+                    serde_json::json!({"datetime":"2040-01-03T12:00:00","enabled":true})
+                        .to_string(),
+                ],
+            )
+            .unwrap();
             drop(db);
             let restored = run_sync(scope())?;
             assert!(restored.changed);
             assert_eq!(restored.symbols, 11);
+            let result = restored.progress.as_ref().unwrap();
+            assert_eq!(
+                result["entry"]["writing_day"],
+                batch.items[0].progress.as_ref().unwrap()["entry"]["writing_day"]
+            );
+            assert_eq!(result["project"]["activity_today"], 0.0);
+            assert!(result["game"].is_null());
             assert!(!run_sync(scope())?.changed);
             let history =
                 crate::game::GameApplicationService::notifications().map_err(|e| e.to_string())?;
@@ -3723,13 +4099,20 @@ mod tests {
                 .find(|item| item["id"].as_str() == Some(&notice_id))
                 .unwrap();
             assert_eq!(archived["reward"], notice["reward"]);
+            fs::write(item.join("content.rtf"), br"{\rtf1 Hello \b world}").unwrap();
+            assert!(!run_sync(scope())?.changed);
+            fs::write(item.join("content.rtf"), br"{\rtf1 Hello \b Earth}").unwrap();
+            let edit = run_sync(scope())?.progress.unwrap();
+            assert_eq!(edit["entry"]["added_symbols"], 0.0);
+            assert_eq!(edit["entry"]["edited_symbols"], 4);
+            assert!(!run_sync(scope())?.changed);
             assert!(!remove_sync(scope())?.configured);
             let (db, _) = open()?;
             assert_eq!(
                 db.query_row("SELECT COUNT(*) FROM progress_entries", [], |r| r
                     .get::<_, i64>(0))
                     .unwrap(),
-                1
+                2
             );
             Ok(())
         });
@@ -4248,6 +4631,7 @@ fn record_sync_progress(
     source_hash: &str,
     created_at: &str,
     proposal: Option<&Value>,
+    text: &str,
 ) -> Result<
     (
         Value,
@@ -4265,6 +4649,7 @@ fn record_sync_progress(
         created_at,
         proposal,
         None,
+        text,
     )
 }
 
@@ -4277,6 +4662,7 @@ fn record_document_or_sync_progress(
     created_at: &str,
     proposal: Option<&Value>,
     legacy_binding_id: Option<&str>,
+    text: &str,
 ) -> Result<
     (
         Value,
@@ -4296,8 +4682,10 @@ fn record_document_or_sync_progress(
         source_hash,
         created_at,
         proposal,
-        None,
-        legacy_binding_id,
+        ProgressSource::External {
+            text,
+            legacy_binding_id,
+        },
     )?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok((
@@ -4305,6 +4693,17 @@ fn record_document_or_sync_progress(
         entry,
         feedback,
     ))
+}
+
+enum ProgressSource<'a> {
+    Editor {
+        revision: i64,
+        edited: u64,
+    },
+    External {
+        text: &'a str,
+        legacy_binding_id: Option<&'a str>,
+    },
 }
 
 fn record_progress_in_transaction(
@@ -4315,8 +4714,7 @@ fn record_progress_in_transaction(
     source_hash: &str,
     created_at: &str,
     proposal: Option<&Value>,
-    document_revision: Option<i64>,
-    legacy_binding_id: Option<&str>,
+    source: ProgressSource<'_>,
 ) -> Result<
     (
         Value,
@@ -4329,7 +4727,14 @@ fn record_progress_in_transaction(
     }
     let document_id = document_id_for_scope(tx, project_id, stage_id)?;
     let local_progress = proposal.is_none() && crate::daily_goals::local_project(tx, project_id)?;
-    if let Some(revision) = document_revision {
+    let editor = matches!(source, ProgressSource::Editor { .. });
+    let legacy_binding_id = match source {
+        ProgressSource::External {
+            legacy_binding_id, ..
+        } => legacy_binding_id,
+        ProgressSource::Editor { .. } => None,
+    };
+    if let ProgressSource::Editor { revision, .. } = source {
         let current: i64 = tx
             .query_row(
                 "SELECT revision FROM documents WHERE id=?1",
@@ -4360,16 +4765,21 @@ fn record_progress_in_transaction(
     };
     // Compare a local Scrivener source with the recorded total. The same
     // file can restore that total after the user deletes a progress entry.
-    let standalone_scrivener = local_progress
-        && document_revision.is_none()
-        && binding_type.as_deref() == Some("scrivener");
+    let standalone_scrivener =
+        local_progress && !editor && binding_type.as_deref() == Some("scrivener");
     // Editor progress does not verify Word bytes. Never use a document
     // revision as an external file hash or dismiss a pending comparison.
-    if document_revision.is_none()
+    if !editor
         && !standalone_scrivener
         && proposal.is_none()
         && last.as_deref() == Some(source_hash)
     {
+        if let ProgressSource::External { text, .. } = source {
+            let key = comparison_key(&document_id, false);
+            if previous_text(tx, &key)?.is_none() {
+                set_comparison(tx, &key, text)?;
+            }
+        }
         return Ok((Value::Null, Ok(None)));
     }
     let (entity_id, payload, _) = project_entity(tx, project_id, stage_id)?;
@@ -4386,11 +4796,27 @@ fn record_progress_in_transaction(
         _ => return Err("Неизвестная единица прогресса.".to_string()),
     };
     let delta = (total - previous) * factor;
-    if delta.abs() < 0.009 {
+    let edited = match source {
+        ProgressSource::Editor { edited, .. } => {
+            clear_comparison(tx, &document_id, true)?;
+            edited
+        }
+        ProgressSource::External { text, .. } => {
+            let key = comparison_key(&document_id, false);
+            let old_text = previous_text(tx, &key)?;
+            if old_text.as_deref() != Some(text) {
+                set_comparison(tx, &key, text)?;
+            }
+            old_text
+                .as_deref()
+                .map_or(0, |old| changed_symbols(old, text))
+        }
+    };
+    if delta.abs() < 0.009 && edited == 0 {
         if let Some(id) = legacy_binding_id {
             update_legacy_sync_hash(tx, id, source_hash)?;
-        } else if proposal.is_none() && document_revision.is_none() {
-            tx.execute("UPDATE document_bindings SET last_external_hash=?,last_synced_at=?,sync_state='synced' WHERE document_id=?",params![source_hash,now(),document_id]).map_err(|e|e.to_string())?;
+        } else if proposal.is_none() && !editor {
+            tx.execute("UPDATE document_bindings SET last_external_hash=?,last_synced_hash=?,last_synced_at=?,sync_state='synced',expected_external_hash=? WHERE document_id=?",params![source_hash,source_hash,now(),source_hash,document_id]).map_err(|e|e.to_string())?;
         }
         return Ok((Value::Null, Ok(None)));
     }
@@ -4403,9 +4829,32 @@ fn record_progress_in_transaction(
         delta / goal_symbols * 100.0
     };
     let mut entry = serde_json::json!({"id":entry_id,"new_total":total,"new_total_symbols":total*factor,"added":total-previous,"added_symbols":delta,"added_progress":added_progress,"created_at":created_at});
-    let day = local_progress
+    if edited as f64 > delta.abs() + 1e-9 {
+        entry["edited_symbols"] = serde_json::json!(edited);
+    }
+    let event_id = format!("sync-progress:{document_id}:{source_hash}");
+    // Restoring an unchanged file after deleting its progress entry is not
+    // another day's writing. Keep the original day even across a restart.
+    let restored = standalone_scrivener && last.as_deref() == Some(source_hash);
+    let mut day = local_progress
         .then(|| crate::streaks::logical_writing_day_at(tx, created_at))
         .transpose()?;
+    if restored {
+        let original: Option<String> = tx
+            .query_row(
+                "SELECT COALESCE(json_extract(context_json,'$.writing_day'),
+                date(substr(created_at,1,19),'localtime','-'||?2))
+             FROM domain_events WHERE event_id=?1 AND event_type='ProgressAdded'",
+                params![event_id, crate::streaks::start_day_time(tx)],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .flatten();
+        if original.is_some() {
+            day = original;
+        }
+    }
     if let Some(day) = &day {
         entry["writing_day"] = serde_json::json!(day);
     }
@@ -4469,29 +4918,26 @@ fn record_progress_in_transaction(
             crate::refresh_project_totals_in_transaction(tx, project_id)?
         }
     }
-    let local_day = day.filter(|_| !handled);
-    let rewards = if let Some(day) = &local_day {
-        crate::daily_goals::record_from_storage(
-            tx,
-            project_id,
-            stage_id,
-            day,
-            created_at,
-            delta > 0.0,
-        )?
-    } else {
-        Vec::new()
-    };
-    let event_id = format!("sync-progress:{document_id}:{source_hash}");
-    tx.execute("INSERT OR IGNORE INTO domain_events(event_id,event_type,project_id,stage_id,progress_id,delta_symbols,context_json,created_at) VALUES(?,'ProgressAdded',?,?,?,?,?,?)",params![event_id,project_id,stage_id,entry_id,delta,serde_json::json!({"source":"trusted_document_sync","version":1,"key":format!("document:{}:{}",project_id,stage_id.unwrap_or("project"))}).to_string(),created_at]).map_err(|e|e.to_string())?;
-    let feedback = if local_day.is_some() {
+    if !restored {
+        let mut context = serde_json::json!({"source":"trusted_document_sync","version":1,
+            "key":format!("document:{}:{}",project_id,stage_id.unwrap_or("project")),
+            "writing_day":day});
+        if handled && stage_id.is_some() {
+            crate::game_writer::pin_stage_progress(tx, project_id, &mut context)?;
+        }
+        tx.execute("INSERT OR IGNORE INTO domain_events(event_id,event_type,project_id,stage_id,progress_id,delta_symbols,context_json,created_at) VALUES(?,'ProgressAdded',?,?,?,?,?,?)",params![event_id,project_id,stage_id,entry_id,delta,context.to_string(),created_at]).map_err(|e|e.to_string())?;
+    }
+    let feedback = if let Some(day) = day.filter(|_| !handled && !restored) {
+        let rewards = crate::daily_goals::record_from_storage(
+            tx, project_id, stage_id, &day, created_at, delta,
+        )?;
         crate::game::settle_local_progress(tx, &event_id, project_id, delta, rewards)
     } else {
         Ok(None)
     };
     if let Some(id) = legacy_binding_id {
         update_legacy_sync_hash(tx, id, source_hash)?;
-    } else if proposal.is_none() && document_revision.is_none() {
+    } else if proposal.is_none() && !editor {
         tx.execute("UPDATE document_bindings SET last_external_hash=?,last_synced_at=?,last_synced_revision=(SELECT revision FROM documents WHERE id=?),sync_state='synced',expected_external_hash=? WHERE document_id=?",params![source_hash,now(),document_id,source_hash,document_id]).map_err(|e|e.to_string())?;
     }
     Ok((entry, feedback))

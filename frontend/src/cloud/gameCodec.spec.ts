@@ -7,6 +7,34 @@ import { decryptAccountObject, encryptAccountObject } from '@/crypto/accountObje
 
 const examples = fixture.examples.map(v => ({ ...v, event: v.event as GameEvent }))
 describe('Game codec cross-language contract', () => {
+  it('limits signed edits and the activity rule to native v24 writing proofs', () => {
+    const source = examples.find(item => item.name === 'progress-reward-source')!.event
+    if (source.header.scope !== 'project' || source.action.kind !== 'writing') throw Error('fixture')
+    const fact = { ...source.action.fact, delta: '0.000000', edited_symbols: 8 }
+    const action = { ...source.action, activity_threshold: 8, rewards_enabled: true, fact,
+      reward: { coins: '0.000000', experience: '0.000000' } }
+    const event = { version: 24 as const, header: source.header, action }
+    expect(unframeGameEvent(frameGameEvent(event), 'project')).toEqual(event)
+    validateGameEvent({ ...event, action: { ...action, fact: { ...fact, delta: '-8.000000' } } })
+    validateGameEvent({ ...event, action: { ...action, activity_threshold: null, rewards_enabled: false } })
+    const stage = { stage_id: 'a', progress_event_id: action.progress_event_id }
+    const sibling = { stage_id: 'b', progress_event_id: crypto.randomUUID() }
+    const aggregate = { ...action, progress_entity_id: 'stage:a', stage_progress: [stage, sibling] }
+    validateGameEvent({ ...event, action: aggregate })
+    for (const stage_progress of [[], [sibling], [sibling, stage], [stage, stage],
+      [stage, { ...sibling, progress_event_id: stage.progress_event_id }]]) {
+      expect(() => validateGameEvent({ ...event, action: { ...aggregate, stage_progress } })).toThrow()
+    }
+    expect(() => validateGameEvent({ ...event, version: 1 })).toThrow()
+    expect(() => validateGameEvent({ ...source, action: { ...source.action, fact } })).toThrow()
+    for (const patch of [{ fact: { ...source.action.fact, delta: '0.000000' } },
+      { fact: { ...fact, delta: '-9.000000' } }, { fact: { ...fact, edited_symbols: 0 } },
+      { activity_threshold: -1 }, { activity_threshold: 1.1 }, { activity_threshold: 1_000_000_001 },
+      { rewards_enabled: 1 }, { extra: 'unsupported' }]) {
+      expect(() => validateGameEvent({ ...event, action: { ...action, ...patch } })).toThrow()
+    }
+  })
+
   it('binds local reward days and timezone to the v23 native account credit only', () => {
     const source = examples.find(item => item.name === 'linked-reward')!.event
     if (source.header.scope !== 'account' || source.action.kind !== 'reward') throw Error('fixture')

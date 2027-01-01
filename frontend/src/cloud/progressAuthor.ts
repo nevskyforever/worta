@@ -36,7 +36,7 @@ function event(context: ProgressAuthorContext, operation: 'append' | 'tombstone'
 
 /** Build the same absolute-total action as the Native Progress owner. */
 export function prepareProgressAppend(context: ProgressAuthorContext, entry: {
-  entryId: string; totalSymbols: string; unit: ProgressFact['unit']; writingDay: string
+  entryId: string; totalSymbols: string; editedSymbols?: number; unit: ProgressFact['unit']; writingDay: string
 }): ProgressEvent {
   const next = progressMicros(entry.totalSymbols)
   if (next < 0n) throw new RangeError('invalid_progress_total')
@@ -47,9 +47,10 @@ export function prepareProgressAppend(context: ProgressAuthorContext, entry: {
     base = BigInt(Math.round(progressDisplay(base, entry.unit) * UNIT_FACTORS[entry.unit] * 1_000_000))
     if (base > BigInt(Number.MAX_SAFE_INTEGER)) throw new RangeError('progress_precision_unsupported')
   }
-  if (next === base) throw new RangeError('progress_unchanged')
+  if (next === base && entry.editedSymbols === undefined) throw new RangeError('progress_unchanged')
   const result = event(context, 'append')
   result.entries = [{ entry_id: entry.entryId, new_total: entry.totalSymbols, delta: decimal(next - base),
+    ...(entry.editedSymbols === undefined ? {} : { edited_symbols: entry.editedSymbols }),
     unit: entry.unit, occurred_at: context.now, writing_time: null, writing_day: entry.writingDay }]
   validateProgressEvent(result)
   transitionProgress(result, context.chain)

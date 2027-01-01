@@ -21,7 +21,7 @@ import { catalogView, type CatalogEdit } from '@/platform/web/webCatalog'
 import { sparklesOutline, searchOutline, folderOpenOutline, chevronForwardOutline, chevronDownOutline } from 'ionicons/icons'
 import ProjectCardContent from '@/components/projects/ProjectCardContent.vue'
 import { progressDisplay } from '@/cloud/progressTransition'
-import { projectDaySymbols, writingDate } from '@/platform/web/writingDay'
+import { webWritingActivity, writingDate } from '@/platform/web/writingDay'
 import { progressMicros } from '@/cloud/progressCodec'
 import { progressPercentage } from '@/core/projects/calculations'
 import type { GlobalStreakSummary, UnitCode } from '@/types/api'
@@ -51,6 +51,7 @@ import { useNotificationsStore } from '@/stores/notifications'
 import type { ProjectCreate, ProjectStatus, ProjectSort, SupportedLanguage } from '@/types/api'
 import StatePanel from '@/components/ui/StatePanel.vue'
 
+import { activityThreshold, showProjectStreak } from '@/core/progress/streakPreferences'
 import ProjectCreateDialog from '@/components/projects/ProjectCreateDialog.vue'
 import BrowserCloudProjectRead from './BrowserCloudProjectRead.vue'
 import { manuscriptNames, manuscriptNamesKey } from '@/components/game/room/library'
@@ -181,6 +182,7 @@ const gameSource = computed(() => {
 })
 const preferences = inject(webSettingsKey,null)
 const planningDay = computed(() => preferences?.planningDay.value ?? todayIsoDate())
+const threshold = computed(() => activityThreshold(preferences?.snapshot.value?.values, planningDay.value))
 const gameEnabled = computed(() => preferences?.snapshot.value?.values.game_mode !== false)
 const streakEnabled = computed(() => preferences?.snapshot.value?.values.global_streak !== false)
 const globalStreak = computed(() => {
@@ -190,18 +192,11 @@ const globalStreak = computed(() => {
     gameEnabled.value && !!preferences?.snapshot.value) : null
 })
 // A missing encrypted stream must not turn a partial sum into an account total.
-const todaySymbols = computed(() => {
+const writingActivity = computed(() => {
   const ids = cloudProjects.value?.cloud_project_ids
-  if (blocked.value.has('activity') || !ids || cloudCatalogBusy.value || cloudCatalogError.value) return
-  const day = planningDay.value
-  let total = 0n
-  for (const id of ids) {
-    const read = cloudProjectMetadata.value[id]
-    if (!read?.progress) return
-    const stages = read.structure?.stages.map(stage => stage.header.entity_id) ?? []
-    total += projectDaySymbols(read.progress, stages, day)
-  }
-  return Number(total) / 1e6
+  if (blocked.value.has('activity') || !ids || cloudCatalogBusy.value || cloudCatalogError.value ||
+      preferences?.snapshot.value?.values.show_written_today_in_all_projects === false) return
+  return webWritingActivity(ids, cloudProjectMetadata.value, planningDay.value)
 })
 const initialDocument = ref<string>()
 const initialStage = ref<string>()
@@ -269,7 +264,7 @@ function cardData(read: CloudProjectMetadata | null | undefined) {
   const streak = owner?.displayStreak ?? owner?.state.streak
   const status = metadata.status === 'активен' ? 'Активен' : metadata.status === 'завершен' ? 'Завершён' : 'В архиве'
   return {
-    streak: !activityBlocked && streakEnabled.value && metadata.streak_enabled && metadata.deadline && (read.game?.state.global_streak.enabled ?? true)
+    streak: !activityBlocked && streakEnabled.value && showProjectStreak(metadata, stages.length, threshold.value) && (read.game?.state.global_streak.enabled ?? true)
       ? projectStreakView(streak, planningDay.value, !!read.planHead && !read.nativeBootstrap && !!read.games
         && !!read.progress && read.progress.every(chain => !chain.entries.length)) : null,
     project: { ...metadata, total, unit, cover_image: coverFor(read.projectId) }, status,
@@ -377,7 +372,7 @@ const visibleProjects = computed(() => {
       progress: card?.progress ?? 0,
     }
   }).filter(item => (item.name.toLocaleLowerCase().includes(query)
-      || (props.section === 'project' && cloudProjectMetadata.value[item.id]?.structure?.stages.some(row => row.stage?.name.toLocaleLowerCase().includes(query))))
+      || ((!props.section || props.section === 'project') && cloudProjectMetadata.value[item.id]?.structure?.stages.some(row => row.stage?.name.toLocaleLowerCase().includes(query))))
     && (statusFilter.value === 'all' || item.metadata?.status === statusFilter.value))
   // SQLite reads project_order before applying a stable sort to the filtered list.
   if (catalog.value) {
@@ -1234,7 +1229,8 @@ defineExpose({ refreshDisabled, refreshSection, loadSearch, loadStreak, notifica
         data-testid="project-catalog-loading" :title="t('Загружаем проекты')" loading />
       <section v-else-if="workspacePage && cloudCatalogOpen" class="web-projects__catalog" :class="{ 'phone-catalog': phoneCatalog }" :aria-label="t('Проекты')" data-testid="server-cloud-project-catalog">
         <p v-if="cloudCreateSaved" role="status">{{ createWords.saved }}</p>
-        <WorkspaceSummaries v-if="section === 'project'" class="web-summaries" :phone="phoneCatalog" :symbols="preferences?.snapshot.value?.values.show_written_today_in_all_projects === false ? undefined : todaySymbols" :global-streak="globalStreak" :load-streak="loadStreak" />
+        <WorkspaceSummaries v-if="section === 'project'" class="web-summaries" :phone="phoneCatalog"
+          :symbols="writingActivity?.at(-1)?.symbols" :activity="writingActivity" :global-streak="globalStreak" :load-streak="loadStreak" />
         <ProjectToolbar :phone="phoneCatalog" :compact="compact" @toggle-layout="toggleLayout" v-if="!section || section === 'project'" v-model:search="search" :status="statusFilter" :sort="sort"
           @update:status="changeFilter($event,sort)" @update:sort="changeFilter(statusFilter,$event)" />
         <div v-else class="project-toolbar">

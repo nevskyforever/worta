@@ -119,6 +119,46 @@ fn freeze(fields: &mut Value, global: bool) {
     }
 }
 
+// A shorter global series can recover the history of a live primary source.
+// Copy only dates, never that source's reward marker or personal record.
+fn inherit_history(global: &mut Value, history: &Value, today: i64) -> bool {
+    let (Some(last), length, frozen) = streak_summary(Some(history)) else {
+        return false;
+    };
+    if last < today - 1
+        || last > today
+        || (last == today && frozen)
+        || global["global_streak_status"] == "Off"
+    {
+        return false;
+    }
+    let (current, count, protected) = streak_summary(global.get("global_streaks"));
+    if count >= length || current.is_some_and(|date| date > today || (date == today && protected)) {
+        return false;
+    }
+    let mut dates = history.clone();
+    let mut length = length;
+    let credited = current == Some(today) || last == today;
+    if current == Some(today) && last < today {
+        let Some(entries) = dates.as_array_mut() else {
+            return false;
+        };
+        entries.push(json!({"__type__":"date","value":date_from_days(today)}));
+        length += 1;
+    }
+    global["global_streaks"] = dates;
+    global["max_global_streak"] =
+        json!(length.max(global["max_global_streak"].as_u64().unwrap_or_default() as usize));
+    global["global_streak_status"] = json!(match (credited, length) {
+        (false, _) => "Active",
+        (true, 1) => "Start",
+        _ => "Go",
+    });
+    global["last_global_streak_lost_date"] = Value::Null;
+    global["last_global_streak_lose_len"] = json!(0);
+    true
+}
+
 pub(crate) fn refresh_freezes(
     db: &Connection,
     state: &mut Value,
@@ -128,6 +168,7 @@ pub(crate) fn refresh_freezes(
         return Ok(false);
     }
     let today = date_days(day).ok_or("invalid_game_payload")?;
+    let preferences = crate::streak_preferences::read(db)?;
     let start_time = start_day_time(db);
     let mut global = global_fields(state);
     let mut global_days = BTreeMap::<i64, bool>::new();
@@ -145,13 +186,13 @@ pub(crate) fn refresh_freezes(
     let mut query = db
         .prepare(
             "SELECT p.id,NULL,json_remove(p.payload_json,'$.stages','$.progress_entries'),NULL
-         FROM projects p WHERE p.status='активен' AND p.infinite=0
+         FROM projects p WHERE p.status IN ('активен','active')
            AND NOT EXISTS(SELECT 1 FROM cloud_sync_project_bindings b WHERE b.project_id=p.id)
          UNION ALL
          SELECT p.id,s.id,json_remove(s.payload_json,'$.progress_entries'),
                 json_remove(p.payload_json,'$.stages','$.progress_entries')
          FROM stages s JOIN projects p ON p.id=s.project_id
-         WHERE p.status='активен' AND s.status='активен' AND s.infinite=0
+         WHERE p.status IN ('активен','active') AND s.status IN ('активен','active')
            AND NOT EXISTS(SELECT 1 FROM cloud_sync_project_bindings b WHERE b.project_id=p.id)
          ORDER BY 1,2",
         )
@@ -172,36 +213,45 @@ pub(crate) fn refresh_freezes(
             || format!("project:{project}"),
             |s| format!("stage:{project}:{s}"),
         );
+        let entity: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+        let parent = parent
+            .as_deref()
+            .map(serde_json::from_str::<Value>)
+            .transpose()
+            .map_err(|e| e.to_string())?;
+        if !calendar_source(&entity, parent.as_ref()) {
+            continue;
+        }
         let fields = &state["project_game_state"][&key];
-        let Some(last) = streak_summary(fields.get("streaks")).0 else {
+        let history = fields.get("streaks").unwrap_or(&entity["streaks"]);
+        let Some(last) = streak_summary(Some(history)).0 else {
             continue;
         };
-        if fields["streak_status"] == "Off" || last >= today || today - last > MAX_GAP {
+        if fields["streak_status"] == "Off" || today - last > MAX_GAP {
             continue;
         }
-        let entity: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-        if entity["streak_enabled"] == false || !has_own_plan(&entity) {
+        let Some(end) = calendar_end(&entity, &preferences, last, today) else {
             continue;
+        };
+        if inherit_history(&mut global, history, today) {
+            changed = true;
         }
-        if let Some(raw) = parent {
-            let parent: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-            if parent["streak_enabled"] != false && has_own_plan(&parent) {
-                continue;
-            }
-        }
-        let end = deadline(&entity).unwrap_or(today).min(today);
         if last >= end {
             continue;
         }
-        let earned = earned_days(
-            db,
-            &project,
-            stage.as_deref(),
-            &entity,
-            last,
-            today,
-            &start_time,
-        )?;
+        let earned = if has_own_plan(&entity) {
+            earned_days(
+                db,
+                &project,
+                stage.as_deref(),
+                &entity,
+                last,
+                today,
+                &start_time,
+            )?
+        } else {
+            HashSet::new()
+        };
         let due = last + 1..=end.min(today - 1);
         let missing: Vec<_> = due
             .filter(|d| !earned.contains(d))
@@ -212,6 +262,10 @@ pub(crate) fn refresh_freezes(
         if cover {
             left -= cost;
             paid.extend(missing);
+        }
+        if fields["streaks"].is_null() {
+            state["project_game_state"][&key]["streaks"] = history.clone();
+            changed = true;
         }
         let fields = &mut state["project_game_state"][&key];
         for date in last + 1..=end {
@@ -264,10 +318,10 @@ pub(crate) fn refresh_freezes(
             }
             updated = true;
         }
-        if updated {
-            state["global_streak"] = global;
-            changed = true;
-        }
+        changed |= updated;
+    }
+    if changed {
+        state["global_streak"] = global;
     }
     if left < count {
         let items = &mut state["gamer"]["items"]["Предметы"];
@@ -337,7 +391,7 @@ mod tests {
                 params![total, entries.to_string()],
             )
             .unwrap();
-            record_from_storage(&db, "p", None, day, day, true).unwrap();
+            record_from_storage(&db, "p", None, day, day, added as f64).unwrap();
             let state = game_state(&db).unwrap();
             let local = &state["project_game_state"]["project:p"];
             assert_eq!(streak_summary(local.get("streaks")).1, length);
@@ -346,6 +400,128 @@ mod tests {
                 length
             );
         }
+    }
+
+    #[test]
+    fn calendar_respects_the_rule_on_each_side_of_a_mode_switch() {
+        let activity = json!({"streak_mode":"activity", "streak_change_day":"2026-12-02",
+            "streak_previous_threshold":0});
+        let goal = json!({"streak_mode":"goal", "streak_change_day":"2026-12-02",
+            "streak_previous_threshold":1});
+        let day = |s| date_days(s).unwrap();
+        let first = day("2026-12-01");
+        let today = day("2026-12-04");
+        let entity = json!({"infinite":true});
+        assert_eq!(
+            calendar_end(&entity, activity.as_object().unwrap(), first, today),
+            None
+        );
+        assert_eq!(
+            calendar_end(&entity, goal.as_object().unwrap(), first, today),
+            Some(first + 1)
+        );
+        assert_eq!(
+            calendar_end(&entity, activity.as_object().unwrap(), first + 1, today),
+            Some(today)
+        );
+        assert!(!calendar_source(&json!({"stages_enabled":true}), None));
+        assert!(!calendar_source(
+            &entity,
+            Some(&json!({"stages_enabled":false}))
+        ));
+        assert!(!calendar_source(
+            &entity,
+            Some(&json!({"personal_goal":10}))
+        ));
+        assert!(calendar_source(
+            &entity,
+            Some(&json!({"personal_goal":10, "streak_enabled":false}))
+        ));
+    }
+
+    #[test]
+    fn only_the_owner_advances_and_a_disabled_goal_cannot_be_replayed() {
+        let (db, mut state) = fixture(0);
+        stage(&db, &mut state, "s", 100, true);
+        db.execute_batch(
+            r#"
+            UPDATE settings SET value_json='false' WHERE key='game_mode';
+            CREATE TABLE game_state(id INTEGER,payload_json TEXT,updated_at TEXT);
+            UPDATE projects SET payload_json=json_set((SELECT payload_json FROM stages),
+                '$.stages_enabled',json('true'));
+        "#,
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO game_state VALUES(1,?1,NULL)",
+            [state.to_string()],
+        )
+        .unwrap();
+        let day = "2026-12-02";
+        let mut project = json!({"id":"p","unit":"symbols","deadline":day,"goal":200,
+            "personal_goal":100,"today_goal":200,"plan_daily_goal":100,"total":200,"added_today":100,
+            "status":"активен","streak_enabled":true,"stages":[
+                {"id":"s","unit":"symbols","status":"активен","deadline":day,"goal":200,
+                 "today_goal":200,"plan_daily_goal":100,"total":200,"added_today":100,"streak_enabled":true}]});
+        let write = |entity: &Value, day: &str| {
+            record(&db, entity, "p", Some("s"), day, day, 100.0).unwrap()
+        };
+        assert!(write(&project, day).is_empty());
+        let after = game_state(&db).unwrap();
+        assert_eq!(
+            after["project_game_state"]["stage:p:s"],
+            state["project_game_state"]["stage:p:s"]
+        );
+        assert_eq!(
+            streak_summary(after["project_game_state"]["project:p"].get("streaks")).1,
+            1
+        );
+        db.execute(
+            "UPDATE settings SET value_json='true' WHERE key='game_mode'",
+            [],
+        )
+        .unwrap();
+        assert!(write(&project, day).is_empty());
+        assert_eq!(game_state(&db).unwrap()["gamer"]["coins"], 13);
+        assert!(write(&project, "2026-12-03").is_empty());
+        project["streak_enabled"] = json!(false);
+        db.execute("UPDATE projects SET payload_json=?1", [project.to_string()])
+            .unwrap();
+        let rewards = write(&project, day);
+        assert_eq!(
+            rewards.iter().map(|reward| reward.kind).collect::<Vec<_>>(),
+            vec!["local_streak_continued", "daily_goal"]
+        );
+        assert_eq!(rewards[1].coins, 20.0);
+        assert!(write(&project, day).is_empty());
+    }
+
+    #[test]
+    fn activity_only_inherits_a_longer_live_history_and_can_freeze_a_gap() {
+        let (db, mut state) = fixture(1);
+        db.execute_batch(r#"
+            INSERT INTO settings VALUES ('streak_mode','"activity"');
+            UPDATE projects SET infinite=1,payload_json='{"infinite":true,"streak_enabled":true,"auto_freeze":true}';
+        "#).unwrap();
+        let local = json!(["2026-11-29", "freeze", "2026-12-01"]);
+        state["project_game_state"]["project:p"] = json!({"streaks":local,"max_streak":11});
+        state["global_streak"]["last_global_streak_bonus"] = json!("2026-12-01");
+        assert!(refresh_freezes(&db, &mut state, "2026-12-02").unwrap());
+        assert_eq!(state["global_streak"]["global_streaks"], local);
+        assert_eq!(state["global_streak"]["max_global_streak"], 3);
+        assert_eq!(
+            state["global_streak"]["last_global_streak_bonus"],
+            "2026-12-01"
+        );
+        assert_eq!(freeze_count(&state["gamer"]), 1);
+        assert!(refresh_freezes(&db, &mut state, "2026-12-03").unwrap());
+        assert_eq!(state["global_streak"]["global_streaks"][3], "freeze");
+        assert_eq!(
+            state["project_game_state"]["project:p"]["streaks"][3],
+            "freeze"
+        );
+        assert_eq!(freeze_count(&state["gamer"]), 0);
+        assert!(!refresh_freezes(&db, &mut state, "2026-12-03").unwrap());
     }
 
     #[test]

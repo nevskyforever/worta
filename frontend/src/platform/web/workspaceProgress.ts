@@ -11,7 +11,7 @@ import { encryptObjectBytes, type AccountMasterKey } from '@/crypto'
 import type { V3MetadataPushItem } from '@/api/encryptedSyncV3'
 import type { BrowserCloudProjectRead } from './cloudRead'
 
-export type ProgressAction = { total: number; document?: boolean } | { remove: string }
+export type ProgressAction = { total: number; document?: boolean; edited_symbols?: number } | { remove: string }
 
 export function symbolTotal(total: number, unit: ProgressFact['unit']) {
   const symbols = normalizeProgressTotal(total, unit) * UNIT_FACTORS[unit]
@@ -55,10 +55,12 @@ export function workspaceProgress(read: Pick<BrowserCloudProjectRead, 'projectId
       ? symbols / UNIT_FACTORS.author_list : convertUnits(symbols, 'symbols', unit))) invalid()
   }
   const total = symbolTotal(action.total, unit)
+  if (action.edited_symbols !== undefined && (balance || !action.document &&
+    total !== (chain?.entries.at(-1)?.new_total ?? chain?.base_total ?? '0.000000'))) invalid()
   const writingDay = writingDate(now, start)
   if (!balance && parent && chain) return prepareProgressAppend({ ...context, parent, chain },
-    { entryId: crypto.randomUUID(), unit, totalSymbols: total, writingDay })
-  if (chain?.entries.length || (!balance && Number(total) === 0)) invalid()
+    { entryId: crypto.randomUUID(), unit, totalSymbols: total, writingDay, editedSymbols: action.edited_symbols })
+  if (chain?.entries.length || (!balance && Number(total) === 0 && action.edited_symbols === undefined)) invalid()
   const revision = (parent?.header.revision ?? 0) + 1
   const event: ProgressEvent = {
     version: 1, header: { account_id: metadata.account_id, device_id: deviceId, bootstrap_id: metadata.bootstrap_id,
@@ -69,6 +71,7 @@ export function workspaceProgress(read: Pick<BrowserCloudProjectRead, 'projectId
     selected_event_id: null, target_entry_id: null, rebased_from: [],
     base_total: balance ? total : '0.000000', migration: { entry_count: balance ? 0 : 1, final_total: total },
     entries: balance ? [] : [{ entry_id: crypto.randomUUID(), new_total: total, delta: total, unit,
+      ...(action.edited_symbols === undefined ? {} : { edited_symbols: action.edited_symbols }),
       writing_day: writingDay, occurred_at: context.now, writing_time: null }],
   }
   transitionProgress(event, chain)

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
+import { showProjectStreak } from '@/core/progress/streakPreferences'
 import { useProjectPresentation } from '@/composables/useProjectPresentation'
 import ProjectCardContent from './ProjectCardContent.vue'
 import StreakBadge from '@/components/projects/StreakBadge.vue'
@@ -10,6 +11,7 @@ import type { Project } from '@/types/api'
 const props = withDefaults(defineProps<{
   project: Project
   streaksEnabled?: boolean
+  activityThreshold?: number
   draggable?: boolean
   showDragHandle?: boolean
 }>(), {
@@ -34,8 +36,7 @@ const isOverdue = computed(() => {
 
 const showStreak = computed(() =>
   props.streaksEnabled
-  && props.project.streak_enabled
-  && props.project.deadline !== null,
+  && showProjectStreak(props.project, props.project.stages.length, props.activityThreshold),
 )
 
 </script>

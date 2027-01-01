@@ -14,13 +14,20 @@ export interface ProgressNotification {
 }
 
 export function progressChangeNotification(
-  progress: { entry: Pick<ProgressResult['entry'], 'added'> },
+  progress: { entry: Pick<ProgressResult['entry'], 'added' | 'edited_symbols'> },
   entity: Pick<Project, 'unit'>,
   translate: Translate,
   formatNumber: FormatNumber,
   formatUnit: FormatUnit,
 ): ProgressNotification | null {
   const delta = progress.entry.added
+  if (delta === 0 && progress.entry.edited_symbols) {
+    const edited = progress.entry.edited_symbols
+    return {
+      message: translate('Редактура учтена — {0} {1}.', { 0: formatNumber(edited, 0), 1: formatUnit('symbols', edited) }),
+      kind: 'success',
+    }
+  }
   if (!Number.isFinite(delta) || delta === 0) return null
 
   const amount = formatNumber(Math.abs(delta), entity.unit === 'symbols' ? 0 : 2)

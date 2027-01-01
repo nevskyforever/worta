@@ -36,6 +36,7 @@ const selectedProject = computed(
   () => props.projects.find(({ id }) => id === selectedProjectId.value) ?? null,
 )
 const needsStage = computed(() => (selectedProject.value?.stages.length ?? 0) > 0)
+const sharedProject = computed(() => selectedProject.value?.name === 'Общий проект')
 const importTargetReady = computed(
   () => Boolean(selectedProject.value) && (!needsStage.value || Boolean(selectedStageId.value)),
 )
@@ -125,9 +126,9 @@ async function countSelected(event: Event): Promise<void> {
           </select>
         </label>
         <label v-if="needsStage" for="word-import-stage">
-          <span>{{ t('Источник') }}</span>
+          <span>{{ t(sharedProject ? 'Источник' : 'Этап') }}</span>
           <select id="word-import-stage" v-model="selectedStageId" :disabled="loading">
-            <option value="">{{ t('Выберите источник') }}</option>
+            <option value="">{{ t(sharedProject ? 'Выберите источник' : 'Выберите этап') }}</option>
             <option v-for="stage in selectedProject?.stages ?? []" :key="stage.id" :value="stage.id">
               {{ stage.name }}
             </option>

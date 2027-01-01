@@ -103,6 +103,7 @@ export function writingCoefficients(account: AccountGameBase) {
 }
 
 export function writingReward(a: Omit<Writing, 'reward'>): GameReward {
+  if (a.rewards_enabled === false || progressMicros(a.fact.delta) <= 0n) return { coins: '0.000000', experience: '0.000000' }
   const multiplier=(1+amount(a.inspiration)/100*0.1)*(1+amount(a.writing_bonus))
   return {coins:decimal(tenth(amount(a.fact.delta)/100*10*amount(a.coin_coefficient)*multiplier)),
     experience:decimal(tenth(amount(a.fact.delta)/100*500*amount(a.experience_coefficient)*multiplier))}
@@ -156,12 +157,17 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
     const account=state as AccountGameBase
     if(canonical(account.global_streak)!==canonical(a.before))fail()
     account.global_streak=structuredClone(a.after)
-    if(e.version===1 || e.version===23){
-      if(!source||source.header.scope!=='project'||source.action.kind!=='writing')fail()
+    if(e.version===1 || e.version===23 || e.version===24){
+      if(!source||source.header.scope!=='project'||source.action.kind!=='writing'
+        || (source.version === 24) !== (e.version === 24))fail()
       const reward=a.reward
+      if (source.action.rewards_enabled === false || e.version === 24 && a.before.history.at(-1)?.day === a.writing_day) {
+        if (progressMicros(reward.coins) || progressMicros(reward.experience)) fail()
+        return account
+      }
       changeGameAmount(account, 'coins',progressMicros(reward.coins))
       changeGameAmount(account, 'experience',progressMicros(reward.experience))
-      return e.version === 23 ? applyLevels(account) : account
+      return e.version === 1 ? account : applyLevels(account)
     }
     if(e.version!==2)fail()
     const damage=BigInt(a.after.lost_length)*5000000n
@@ -391,9 +397,10 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
       || source.action.coin_coefficient !== expected.coin_coefficient
       || source.action.experience_coefficient !== expected.experience_coefficient) fail()
   }
-  if (e.version === 23) {
+  if ((source.version === 24) !== (e.version === 24)) fail()
+  if (e.version === 23 || e.version === 24) {
     if (source.header.updated_at !== e.header.updated_at || source.header.rule !== 'native-game-v1') fail()
-    const { total } = creditRewards(account, source, a.streak_days!, a.utc_offset_minutes!)
+    const { total } = creditRewards(account, source, a.streak_days!, a.utc_offset_minutes!, a.goal_symbols)
     if (canonical(total) !== canonical(a.reward)) fail()
     const specialty = account.specialty
     if (source.action.kind === 'completion' && specialty?.selected === 'finisher') {
@@ -409,6 +416,14 @@ export function applyVerifiedReward(account: AccountGameBase, source: ProjectGam
   if (source.action.kind !== 'writing' && source.action.kind !== 'completion') fail()
   const reward = verified ?? source.action.reward
   if(source.action.kind==='writing'){
+    if (source.action.rewards_enabled === false) return account
+    if (source.version === 24 && progressMicros(source.action.fact.delta) <= 0n) {
+      // Editing may earn a streak. It never consumes a writing boost or
+      // advances writing counters, even if an active session is running.
+      changeGameAmount(account, 'coins', progressMicros(reward.coins))
+      changeGameAmount(account, 'experience', progressMicros(reward.experience))
+      return applyLevels(account)
+    }
     const balance = amount(account.coins) + amount(reward.coins)
     // Native rounds the resulting balance upward to a tenth. BigInt division
     // truncates toward zero, which gives the ceiling for a negative result.

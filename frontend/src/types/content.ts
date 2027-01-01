@@ -8,6 +8,8 @@ export type SettingKey =
   | 'game_mode'
   | 'inf_project'
   | 'global_streak'
+  | 'streak_mode'
+  | 'streak_min_symbols'
   | 'show_written_today_in_all_projects'
   | 'notification_display_time'
   | 'start_day_time'
@@ -27,6 +29,11 @@ export interface SettingsValues {
   game_mode?: boolean
   inf_project?: boolean
   global_streak?: boolean
+  streak_mode?: 'goal' | 'activity'
+  streak_min_symbols?: number
+  streak_change_day?: string
+  streak_writing_day?: string
+  streak_previous_threshold?: number
   show_written_today_in_all_projects?: boolean
   notification_display_time?: number
   start_day_time?: string

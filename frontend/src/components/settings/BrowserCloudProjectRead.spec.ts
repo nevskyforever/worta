@@ -8,6 +8,7 @@ import { noteFixture } from '@/test/noteFixtures'
 import { createPinia, setActivePinia } from 'pinia'
 import { expect, it, vi } from 'vitest'
 import { BrowserReplayError, UnconfirmedNoteEcho } from '@/platform/web/replayRecords'
+import { webSettingsKey } from '@/platform/web/webSettingsAdapter'
 import type { BrowserCloudAccountSession } from '@/platform/web/cloudAccountSession'
 import BrowserCloudProjectRead from './BrowserCloudProjectRead.vue'
 import games from '@/cloud/__fixtures__/gameCodecV1.json'
@@ -234,6 +235,46 @@ it('preserves an unsaved first map when an update withholds a required group', a
     unavailable.value = []
     await flushPromises()
     expect(active.props('map')?.read_only).toBe(false)
+  } finally { wrapper.unmount() }
+})
+
+it('offers explicit streak setup only after opting in and never restarts an existing profile', async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const snapshot = ref({ values: { game_mode: false, global_streak: true, streak_mode: 'goal' } })
+  const blocked = ref<string[]>([])
+  const read = { projectId: 'p', cursor: 9, planHead: { header: {} }, games: [],
+    metadata: { name: 'Novel', streak_enabled: true, status: 'активен', unit: 'symbols', work_method: 'manual' },
+    materials: { notes: [], maps: [], documents: [], heads: [] } }
+  const first = games.examples.find(row => row.name === 'account-genesis')!.event as AccountGameEvent
+  if (first.action.kind !== 'genesis') throw Error('fixture')
+  const session = { status: 'unlocked', onRevoked: () => () => {},
+    get blockedGroups() { return blocked.value },
+    readCloudProject: async () => read, materialCapabilities: async () => ({}),
+    progressWriteReady: async () => true, gameWriteReady: async () => true,
+    startStreakTracking: vi.fn().mockResolvedValue({ ...read, cursor: 10, game: {head: first.header, state: first.action.base} }),
+  }
+  const wrapper = mount(BrowserCloudProjectRead, {
+    props: { session: session as unknown as BrowserCloudAccountSession, workspace: true, projectId: 'p',
+      section: 'project', autoOpenRecovery: true },
+    global: { plugins: [pinia], provide: { [webSettingsKey]: {snapshot, planningDay: ref('2026-10-05')} } },
+  })
+  try {
+    await flushPromises()
+    const start = '[data-testid=start-streaks]'
+    expect(wrapper.find(start).exists()).toBe(false)
+    blocked.value = ['activity']
+    snapshot.value.values.streak_mode = 'activity'
+    await flushPromises()
+    expect(wrapper.find(start).exists()).toBe(false)
+    blocked.value = []
+    await flushPromises()
+    expect(session.startStreakTracking).not.toHaveBeenCalled()
+    await wrapper.get(start).trigger('click')
+    await flushPromises()
+    expect(session.startStreakTracking).toHaveBeenCalledExactlyOnceWith(read, expect.any(AbortSignal))
+    expect(wrapper.find(start).exists()).toBe(false)
+    expect(snapshot.value.values.game_mode).toBe(false)
   } finally { wrapper.unmount() }
 })
 

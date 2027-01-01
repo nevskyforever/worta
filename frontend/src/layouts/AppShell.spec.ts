@@ -52,7 +52,7 @@ vi.mock('@/api/settings', () => ({
 vi.mock('@/api/projects', () => ({
   projectsApi: {
     globalStreak: vi.fn(),
-    today: vi.fn(),
+    currentWritingDay: vi.fn(),
   },
 }))
 
@@ -117,12 +117,8 @@ describe('AppShell preferences', () => {
       length: 4,
       max_length: 9,
     })
-    vi.mocked(projectsApi.today).mockReset()
-    vi.mocked(projectsApi.today).mockResolvedValue({
-      date: '2026-08-25',
-      symbols: 0,
-      projects: [],
-    })
+    vi.mocked(projectsApi.currentWritingDay).mockReset()
+    vi.mocked(projectsApi.currentWritingDay).mockResolvedValue('2026-08-25')
     vi.mocked(contentApi.locale).mockReset()
     vi.mocked(contentApi.locale).mockResolvedValue({})
   })
@@ -473,9 +469,9 @@ describe('AppShell preferences', () => {
 
   it('refreshes open workspaces after the backend reports a new writing day', async () => {
     vi.useFakeTimers()
-    vi.mocked(projectsApi.today)
-      .mockResolvedValueOnce({ date: '2026-08-25', symbols: 0, projects: [] })
-      .mockResolvedValueOnce({ date: '2026-08-26', symbols: 0, projects: [] })
+    vi.mocked(projectsApi.currentWritingDay)
+      .mockResolvedValueOnce('2026-08-25')
+      .mockResolvedValueOnce('2026-08-26')
     const { wrapper } = mountShell()
     await flushPromises()
     const callsBeforeRefresh = vi.mocked(projectsApi.globalStreak).mock.calls.length
@@ -494,7 +490,7 @@ describe('AppShell preferences', () => {
     window.removeEventListener('nfprogress:data-changed', refreshed)
     expect(refreshed).toHaveBeenCalledWith(expect.objectContaining({ detail: 'projects' }))
 
-    expect(projectsApi.today).toHaveBeenCalledTimes(2)
+    expect(projectsApi.currentWritingDay).toHaveBeenCalledTimes(2)
     expect(vi.mocked(projectsApi.globalStreak).mock.calls.length)
       .toBeGreaterThan(callsBeforeRefresh)
     wrapper.unmount()

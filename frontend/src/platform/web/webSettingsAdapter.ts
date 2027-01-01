@@ -1,3 +1,4 @@
+import { scheduleStreakChange } from '@/core/progress/streakPreferences'
 import { writingDate } from './writingDay'
 import { computed, ref, watch, type InjectionKey, type Ref } from 'vue'
 import { useLocaleStore } from '@/stores/locale'
@@ -22,7 +23,7 @@ export function webSettingsAdapter(session:BrowserCloudAccountSession, unlocked:
   const report = ():SettingsResponse => {
     if (!snapshot.value) throw new Error('preferences_unavailable')
     return {
-      platform:'web', editable_keys:[...preferenceKeys], version:window.__NFPROGRESS_RUNTIME__?.version,
+      platform:'web', editable_keys:preferenceKeys.filter(key => key !== 'streak_change_day' && key !== 'streak_previous_threshold'), version:window.__NFPROGRESS_RUNTIME__?.version,
       capabilities:{local_file_sync:false, background_file_sync:false, native_updates:false, remote_api:true},
       values:{language:locale.language, frontend_theme:theme.preference, frontend_motion:motion.preference,
         game_mode:true, global_streak:true, notification_display_time:10, show_written_today_in_all_projects:true, ...snapshot.value.values},
@@ -76,7 +77,9 @@ export function webSettingsAdapter(session:BrowserCloudAccountSession, unlocked:
     const save = async () => {
       signal.throwIfAborted()
       if (!snapshot.value) await load(signal)
-      await apply(await session.savePreferences(snapshot.value!,patch,signal),signal)
+      const prior = snapshot.value!
+      const day = writingDate(new Date(), patch.start_day_time ?? prior.values.start_day_time)
+      await apply(await session.savePreferences(prior, scheduleStreakChange(prior.values, patch, day), signal), signal)
     }
     const task = Promise.resolve(pending).then(save)
     pending = task.catch(() => { if (!signal.aborted) failed.value = true })

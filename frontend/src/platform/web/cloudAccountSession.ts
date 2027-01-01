@@ -7,6 +7,7 @@ import { Diagnostics } from '@/diagnostics/service'
 import { gameEpoch, refusedSnapshot, sameGame, sameWorkspace, uploadReceipt, type GameSnapshot } from './webWriteRecovery'
 import { writingDate } from './writingDay'
 import { calendarAvailable, nextAutoFreeze } from './autoFreezeWriter'
+import { activityThreshold } from '@/core/progress/streakPreferences'
 import { isSyncNetworkFailure } from '@/cloud/syncNetworkFailure'
 import { readPreferences, writePreferences } from '@/cloud/sharedPreferences'
 import { exchangePosition, type WorkPosition } from '@/cloud/workPositionTransport'
@@ -559,7 +560,8 @@ export class BrowserCloudAccountSession {
   // A refused cursor can be retried against the same game head, never
   // against a changed balance, inventory, account or cutover epoch.
   private saveGame(projectId: string | null, cursor: number, signal: AbortSignal, baseline: GameSnapshot | undefined,
-    prepare: (read: GameSnapshot, op: ReturnType<BrowserCloudAccountSession['unlockedSync']>) => Promise<AccountGameEvent | undefined>) {
+    prepare: (read: GameSnapshot, op: ReturnType<BrowserCloudAccountSession['unlockedSync']>) => Promise<AccountGameEvent | undefined>,
+    purpose: 'game' | 'streaks' = 'game') {
     return this.journal.run('game', 'save', () => this.saveDraft(signal, async report => {
       const op = this.unlockedSync(signal)
       const current = await this.readGameSource(projectId, op.signal)
@@ -568,11 +570,27 @@ export class BrowserCloudAccountSession {
       if (current.cursor !== cursor || !compatible) report()
       if (!compatible) throw new DraftNotSent()
       baseline ??= current
-      if (gameEpoch(current) === undefined || current.cursor >= ONLINE_EVENT_LIMIT
-        || (await this.preferences(op.signal)).values.game_mode === false) throw new BrowserCloudReadError('server_changed')
+      if (gameEpoch(current) === undefined || current.cursor >= ONLINE_EVENT_LIMIT) throw new BrowserCloudReadError('server_changed')
+      const { values } = await this.preferences(op.signal)
+      if (purpose === 'streaks') {
+        if (values.streak_mode !== 'activity' || values.global_streak === false || current.projectId === null
+          || current.nativeBootstrap || current.game || current.games?.length) throw new BrowserCloudReadError('server_changed')
+      } else if (values.game_mode === false) throw new BrowserCloudReadError('server_changed')
       const event = await prepare(current, op)
+      if (purpose === 'streaks' && event?.action.kind !== 'genesis') throw new BrowserCloudReadError('server_changed')
       return event ? this.commitAccountGame(current, event, op.signal) : current
     }), undefined, 'web_game')
+  }
+
+  // Tracking requires a verified account head even when game rewards are off.
+  // Create it only on an explicit request. A concurrent profile wins the CAS.
+  startStreakTracking(baseline: BrowserCloudProjectRead, signal: AbortSignal) {
+    let genesis: AccountGameEvent | undefined
+    return this.saveGame(baseline.projectId, baseline.cursor, signal, baseline, async (_, { scope, signal }) => {
+      if (!await this.gameWriteReady(signal) || !await this.gameActionWriteReady(signal, 24))
+        throw new BrowserCloudReadError('unsupported_history')
+      return genesis ??= createGameProfile(scope.canonicalUserId, scope.deviceId)
+    }, 'streaks')
   }
 
   async tradeGame(projectId: string | null, cursor: number, index: number, trade: 'buy' | 'sell' | 'use' | 'start',
@@ -589,7 +607,7 @@ export class BrowserCloudAccountSession {
     })
   }
 
-  async gameActionWriteReady(signal: AbortSignal, version: 3 | 4 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 19 | 22 | 23 = 3) {
+  async gameActionWriteReady(signal: AbortSignal, version: 3 | 4 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 19 | 22 | 23 | 24 = 3) {
     return this.journal.observe('web_game', 'game', 'load', this.probeGameReader(signal, version),
       error => !signal.aborted && !(error instanceof Error && error.message === 'web_game_parameters_invalid'))
   }
@@ -634,7 +652,7 @@ export class BrowserCloudAccountSession {
     // Always use the verified server response to decide the following step.
     while (current.game && !active.aborted) {
       if (!calendarAvailable(current)) return current
-      const event = await nextAutoFreeze(current, scope.deviceId, today, gameMode)
+      const event = await nextAutoFreeze(current, scope.deviceId, today, gameMode, settings.values)
         ?? (gameMode ? await missedWritingDay(current.game, scope.deviceId, today) : undefined)
       if (!event) break
       if (current.cursor >= ONLINE_EVENT_LIMIT) throw new BrowserCloudReadError('server_changed')
@@ -1464,12 +1482,14 @@ export class BrowserCloudAccountSession {
     if (cursor >= ONLINE_EVENT_LIMIT) throw new BrowserCloudReadError('history_limit')
     const event = workspaceProgress(current, operation.scope.deviceId, stageId, action, crypto.randomUUID(),
       undefined, settings?.start_day_time)
-    const plan = settings?.game_mode === false ? null
-      : await planWriting(current, event, settings?.global_streak !== false)
+    const threshold = event.entries[0] && activityThreshold(settings, event.entries[0].writing_day)
+    const plan = await planWriting(current, event, settings?.global_streak !== false, threshold, settings?.game_mode !== false)
     const count = plan ? plan.facts.length + plan.actions.length + plan.credits.length : 1
     if (cursor + count > ONLINE_EVENT_LIMIT) throw new BrowserCloudReadError('history_limit')
-    const version = plan?.credits.some(credit => credit.version === 23) ? 23 : undefined
-    if (plan && (!await this.gameWriteReady(operation.signal) || (version && !await this.gameActionWriteReady(operation.signal, version))))
+    const activityProgress = event.entries.some(fact => fact.edited_symbols !== undefined)
+    const version = activityProgress || plan?.credits.some(credit => credit.version === 24) ? 24
+      : plan?.credits.some(credit => credit.version === 23) ? 23 : undefined
+    if ((plan && !await this.gameWriteReady(operation.signal)) || (version && !await this.gameActionWriteReady(operation.signal, version)))
       throw new BrowserCloudReadError('unsupported_history')
     const sealed = await operation.lease.use(async amk => ({
       facts: await Promise.all((plan?.facts ?? [event]).map(item => sealWorkspaceProgress(amk, item))),
@@ -1482,7 +1502,8 @@ export class BrowserCloudAccountSession {
         ? encryptedSyncV3Api.pushReward(token, operation.scope.deviceId, sealed.facts, sealed.actions, sealed.credits,
           cursor, head.epoch, parentId, plan.parent, operation.signal, undefined, version)
         : encryptedSyncV3Api.pushWorkspace(token, operation.scope.deviceId, sealed.facts,
-          { cursor, epoch: head.epoch, parentId: null, progressParent: parentId }, operation.signal).then(() => undefined)))
+          { cursor, epoch: head.epoch, parentId: null, progressParent: parentId, ...(activityProgress ? { activityProgress } : {}) },
+          operation.signal).then(() => undefined)))
     } finally {
       for (const item of [...sealed.facts, ...sealed.actions, ...sealed.credits]) {
         item?.object.nonce.fill(0)
@@ -1527,6 +1548,7 @@ export class BrowserCloudAccountSession {
         if ('remove' in action) return header.operation === 'tombstone' && event.target_entry_id === action.remove
         const entry = event.entries[0]
         return header.operation === 'append' && !!entry && entry.new_total === symbolTotal(action.total, entry.unit)
+          && entry.edited_symbols === action.edited_symbols
       })
     } finally { await replay.close() }
     const eventId = pending ?? await withReceivedBrowserAccountHistory({
@@ -1577,8 +1599,14 @@ export class BrowserCloudAccountSession {
         }
         const unit: ProgressFact['unit'] = settings.unit
         const writingDay = writingDate(now, start)
-        return prepareProgressAppend(context, { entryId: crypto.randomUUID(), unit, totalSymbols: symbolTotal(action.total, unit), writingDay })
+        const totalSymbols = symbolTotal(action.total, unit)
+        if (action.edited_symbols !== undefined && !action.document && totalSymbols !== (chain.entries.at(-1)?.new_total ?? chain.base_total))
+          throw new BrowserCloudReadError('unsupported_history')
+        return prepareProgressAppend(context, { entryId: crypto.randomUUID(), unit, totalSymbols,
+          writingDay, editedSymbols: action.edited_symbols })
       })
+      if (event.entries.some(entry => entry.edited_symbols !== undefined) && !await this.gameActionWriteReady(operation.signal, 24))
+        throw new BrowserCloudReadError('unsupported_history')
       return storage.publishProgress(this.auth, keys, snapshot, event)
     })
     const updated = await this.readRecoveryProject(projectId, operation.signal)

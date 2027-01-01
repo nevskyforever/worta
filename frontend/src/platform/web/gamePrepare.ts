@@ -75,7 +75,7 @@ export async function prepareGameEvent(scope:BrowserSyncScope,input:GameInput,sn
   }
  // The legacy importer has no calendar or streak proof. Only OnlineProgress
  // can validate those credits against the selected account and owner chains.
- }else if(event.version===23||!['genesis','reward','inventory','global_streak','freeze','bank','resolution'].includes(a.kind))reject()
+ }else if(event.version===23||event.version===24||!['genesis','reward','inventory','global_streak','freeze','bank','resolution'].includes(a.kind))reject()
  let previous:GamePlan|undefined,source:ProjectGameEvent|undefined
  // Filter by durable owner key only to select candidates. Each candidate is
  // independently decrypted and its actual owner identity checked below.

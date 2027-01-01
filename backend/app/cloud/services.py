@@ -734,9 +734,12 @@ class SyncService:
             return True, delta
 
     @classmethod
-    def _require_delta_reader(cls, state: SyncUserState, device: SyncDevice, accepts_delta: bool) -> None:
+    def _require_history_reader(cls, state: SyncUserState, device: SyncDevice, accepts_delta: bool, accepts_activity: bool) -> None:
         # A previous installation on the same device may have declared support.
         # Require evidence from the executable serving this request as well.
+        if state.activity_required and not (accepts_activity and device.account_game_streak_reward_events
+                                             and device.account_game_activity_events):
+            raise SyncProtocolError('game_reader_required', 'This history requires an activity reader.', 409)
         if state.document_delta_v1_required and not (accepts_delta and cls._delta_reader_ready(device)):
             raise SyncProtocolError('document_delta_reader_required',
                                     'This history requires a document delta reader.')
@@ -778,7 +781,7 @@ class SyncService:
             for domain in ('project', 'account')
         )
 
-    def game_gate(self, session: Session, user_id: object, *, skills: bool = False, consumables: bool = False, cabinet: bool = False, creative_surge: bool = False, awards: bool = False, quests: bool = False, bank: bool = False, weekly: bool = False, sessions: bool = False, specialization: bool = False, daily: bool = False, creative: bool = False, equipment: bool = False, item_effect: bool = False, route_token: bool = False, legacy_buff: bool = False, savings: bool = False, merge: bool = False, reconcile: bool = False, auto_freeze: bool = False, streak_reward: bool = False) -> tuple[bool, int]:
+    def game_gate(self, session: Session, user_id: object, *, skills: bool = False, consumables: bool = False, cabinet: bool = False, creative_surge: bool = False, awards: bool = False, quests: bool = False, bank: bool = False, weekly: bool = False, sessions: bool = False, specialization: bool = False, daily: bool = False, creative: bool = False, equipment: bool = False, item_effect: bool = False, route_token: bool = False, legacy_buff: bool = False, savings: bool = False, merge: bool = False, reconcile: bool = False, auto_freeze: bool = False, streak_reward: bool = False, activity: bool = False) -> tuple[bool, int]:
         devices = session.scalars(select(SyncDevice).where(SyncDevice.user_id == user_id)).all()
         missing = sum(
             not self.game_reader_ready(device)
@@ -802,7 +805,8 @@ class SyncService:
             or ((merge or reconcile) and not device.account_game_merge_events)
             or (reconcile and not device.account_game_reconcile_events)
             or (auto_freeze and not device.account_game_auto_freeze_events)
-            or (streak_reward and not device.account_game_streak_reward_events)
+            or ((streak_reward or activity) and not device.account_game_streak_reward_events)
+            or (activity and not device.account_game_activity_events)
             for device in devices
         )
         mode, _ = self.capabilities(session, user_id)
@@ -835,6 +839,7 @@ class SyncService:
                 device.account_game_reconcile_events = request.account.reconcile_events
                 device.account_game_auto_freeze_events = request.account.auto_freeze_events
                 device.account_game_streak_reward_events = request.account.streak_reward_events
+                device.account_game_activity_events = request.account.activity_events
                 for domain in ('project', 'account'):
                     support = getattr(request, domain)
                     for field in ('frame_version', 'codec_version', 'reader_version', 'compression_zero'):
@@ -1069,7 +1074,7 @@ class SyncService:
                        items: list[EncryptedSyncPushItem] | list[V2EncryptedSyncPushItem], *,
                        transport_version: int = 1, metadata_cover: bool = False,
                        format_profile: int | None = None, producers: list[str | None] | None = None,
-                       accepts_delta: bool = False,
+                       accepts_delta: bool = False, accepts_activity: bool = False,
                        reward_parent: object | None = None, workspace_progress: bool = False, progress_parent: object | None = None,
                        workspace_cover: bool = False, material: bool = False, structure: bool = False, workspace_bootstrap: object | None = None,
                        order_parent: object | None = None,
@@ -1081,7 +1086,7 @@ class SyncService:
                        web_document: tuple[int, int, object | None] | None = None,
                        catalog_snapshot: tuple[int, int] | None = None,
                        web_game: tuple[int, int, object | None] | None = None,
-                       skill_event: bool = False, consumable_event: bool = False, cabinet_event: bool = False, creative_surge_event: bool = False, awards_event: bool = False, quests_event: bool = False, bank_event: bool = False, weekly_event: bool = False, sessions_event: bool = False, specialization_event: bool = False, daily_event: bool = False, creative_event: bool = False, equipment_event: bool = False, item_effect_event: bool = False, route_token_event: bool = False, legacy_buff_event: bool = False, savings_event: bool = False, merge_event: bool = False, reconcile_event: bool = False, auto_freeze_event: bool = False, streak_reward_event: bool = False,
+                       skill_event: bool = False, consumable_event: bool = False, cabinet_event: bool = False, creative_surge_event: bool = False, awards_event: bool = False, quests_event: bool = False, bank_event: bool = False, weekly_event: bool = False, sessions_event: bool = False, specialization_event: bool = False, daily_event: bool = False, creative_event: bool = False, equipment_event: bool = False, item_effect_event: bool = False, route_token_event: bool = False, legacy_buff_event: bool = False, savings_event: bool = False, merge_event: bool = False, reconcile_event: bool = False, auto_freeze_event: bool = False, streak_reward_event: bool = False, activity_event: bool = False,
                        web_metadata: tuple[int, int, object | None, object | None] | None = None,
                        web_stage: tuple[int, int, object, object | None] | None = None) -> tuple[list[SyncPushResult], int]:
         try:
@@ -1160,14 +1165,21 @@ class SyncService:
                 credits = 2 if items[-2].event.entity_type == 'account_game' else 1
                 facts, actions = items[:split], items[split:-credits]
                 target = facts[0].event
+                # A staged project's own plan may own the one writing action.
+                # All actions in the batch still belong to one owner and project.
+                game_owner = target.entity_id
+                if (activity_event and target.entity_id.startswith('stage:') and actions
+                        and actions[-1].event.entity_id == f'game:project:{actions[-1].event.event_id}'):
+                    game_owner = 'project'
                 if (target.entity_type != 'progress' or target.operation != 'event'
                         or (target.revision == 1) != (progress_parent is None)
-                        or not (target.entity_id == 'project' or target.entity_id.startswith('stage:'))
+                        or not (target.entity_id == 'project' or (target.entity_id.startswith('stage:') and len(target.entity_id) > 6))
                         or (split == 2 and (target.revision != 1 or facts[1].event.revision != 2
                             or facts[1].event.project_id != target.project_id or facts[1].event.entity_id != target.entity_id))
                         or len(actions) not in (1, 2)
                         or any(a.event.entity_type != 'project_game' or a.event.project_id != target.project_id
-                               or a.event.entity_id != f'game:{target.entity_id}:{a.event.event_id}' for a in actions)):
+                               or a.event.operation != 'event'
+                               or a.event.entity_id != f'game:{game_owner}:{a.event.event_id}' for a in actions)):
                     raise SyncProtocolError('workspace_scope_invalid', 'Invalid reward scope.', 422)
                 edit_items = []
             elif workspace_progress:
@@ -1285,8 +1297,10 @@ class SyncService:
                 # Its request schema admits Notes only; metadata uses v3.
                 if not (transport_version == 2 and state.writer_transport_version == 3):
                     self._require_transport_mode(state, transport_version)
-                if any(item.event.entity_type in ('project_game', 'account_game') for item in items) and not self.game_gate(session, user_id, skills=skill_event, consumables=consumable_event, cabinet=cabinet_event, creative_surge=creative_surge_event, awards=awards_event, quests=quests_event, bank=bank_event, weekly=weekly_event, sessions=sessions_event, specialization=specialization_event, daily=daily_event, creative=creative_event, equipment=equipment_event, item_effect=item_effect_event, route_token=route_token_event, legacy_buff=legacy_buff_event, savings=savings_event, merge=merge_event, reconcile=reconcile_event, auto_freeze=auto_freeze_event, streak_reward=streak_reward_event)[0]:
+                if (activity_event or any(item.event.entity_type in ('project_game', 'account_game') for item in items)) and not self.game_gate(session, user_id, skills=skill_event, consumables=consumable_event, cabinet=cabinet_event, creative_surge=creative_surge_event, awards=awards_event, quests=quests_event, bank=bank_event, weekly=weekly_event, sessions=sessions_event, specialization=specialization_event, daily=daily_event, creative=creative_event, equipment=equipment_event, item_effect=item_effect_event, route_token=route_token_event, legacy_buff=legacy_buff_event, savings=savings_event, merge=merge_event, reconcile=reconcile_event, auto_freeze=auto_freeze_event, streak_reward=streak_reward_event, activity=activity_event)[0]:
                     raise SyncProtocolError('game_readers_not_ready', 'Registered devices must support both Game readers and their dependencies.', 409)
+                if activity_event:
+                    state.activity_required = True
                 if any(item.event.entity_type in ('document', 'progress', 'project_game') for item in items) and not self.document_gate(session, user_id)[0]:
                     raise SyncProtocolError('document_readers_not_ready', 'Registered devices must support document readers.', 409)
                 if any(item.event.entity_type == 'progress' for item in items) and not self.progress_gate(session, user_id)[0]:
@@ -1391,11 +1405,14 @@ class SyncService:
                     # The 6.2 writer did not send Accept on push. Keep this
                     # path only for the existing declared readers. A new
                     # profile must additionally attest the current executable.
-                    if state.document_delta_v1_required:
-                        if format_profile is not None and not accepts_delta:
+                    if state.activity_required and not (activity_event or accepts_activity):
+                        raise SyncProtocolError('game_reader_required', 'This history requires an activity reader.', 409)
+                    if state.document_delta_v1_required or state.activity_required:
+                        if state.document_delta_v1_required and format_profile is not None and not accepts_delta:
                             raise SyncProtocolError('document_delta_reader_required', 'A delta reader is required.')
                         if device is not None:
-                            self._require_delta_reader(state, device, accepts_delta or format_profile is None)
+                            self._require_history_reader(state, device, accepts_delta or format_profile is None,
+                                                         accepts_activity=activity_event or accepts_activity)
                     project = self._projects.get(session, user_id, event.project_id) if event.project_id is not None else None
                     # Exact retries above remain valid receipts. A new project event
                     # must not advance any owner (including a paired reward) on pause.
@@ -1680,14 +1697,14 @@ class SyncService:
                 raise SyncProtocolError('game_reader_required', 'This device must support Game readers.', 409)
 
     def pull_encrypted(self, session: Session, user_id: object, device_id: object, since: int, limit: int, *,
-                       transport_version: int = 1, accepts_delta: bool = False, selective: bool = False):
+                       transport_version: int = 1, accepts_delta: bool = False, accepts_activity: bool = False, selective: bool = False):
         device = self._sync.get_device(session, user_id, device_id)
         if device is None:
             raise SyncProtocolError('sync_device_not_registered', 'Sync device is not registered.')
         state = self._sync.ensure_user_state(session, user_id)
         self.require_compression_reader(state, device)
         self._require_transport_mode(state, transport_version)
-        self._require_delta_reader(state, device, accepts_delta)
+        self._require_history_reader(state, device, accepts_delta, accepts_activity)
         high_water = state.current_sequence
         if since > high_water:
             raise SyncProtocolError('sync_cursor_invalid', 'Cursor is beyond the current server sequence.', 422)
@@ -1710,7 +1727,7 @@ class SyncService:
             state, device = current
             self._require_transport_mode(state, transport_version)
             self.require_compression_reader(state, device)
-            self._require_delta_reader(state, device, accepts_delta)
+            self._require_history_reader(state, device, accepts_delta, accepts_activity)
             if transport_version == 3:
                 self._require_v3_readers(session, user_id, device)
         if (next_cursor > state.current_sequence or not has_more and next_cursor < high_water
@@ -1789,10 +1806,10 @@ class SyncService:
         return rows, next_cursor, has_more, high_water
 
     def pull_encrypted_v3(self, session: Session, user_id: object, device_id: object, since: int, limit: int, *,
-                          accepts_delta: bool = False, selective: bool = False):
+                          accepts_delta: bool = False, accepts_activity: bool = False, selective: bool = False):
         rows, next_cursor, has_more, high_water = self.pull_encrypted(
             session, user_id, device_id, since, limit, transport_version=3, accepts_delta=accepts_delta,
-            selective=selective,
+            accepts_activity=accepts_activity, selective=selective,
         )
         if not selective:
             self._validate_v3_encrypted_rows(rows)
@@ -1823,7 +1840,7 @@ class SyncService:
                 )
 
     def ack(self, session: Session, user_id: object, device_id: object, cursor: int, *,
-            transport_version: int = 1, accepts_delta: bool = False, selective: bool = False) -> int:
+            transport_version: int = 1, accepts_delta: bool = False, accepts_activity: bool = False, selective: bool = False) -> int:
         try:
             session.commit()
             with session.begin():
@@ -1831,7 +1848,7 @@ class SyncService:
                 device = self._registered_device(session, user_id, device_id)
                 self.require_compression_reader(state, device)
                 self._require_transport_mode(state, transport_version)
-                self._require_delta_reader(state, device, accepts_delta)
+                self._require_history_reader(state, device, accepts_delta, accepts_activity)
                 if cursor > state.current_sequence:
                     raise SyncProtocolError('sync_cursor_invalid', 'Cursor is beyond the current server sequence.', 422)
                 if cursor > device.last_ack_sequence:

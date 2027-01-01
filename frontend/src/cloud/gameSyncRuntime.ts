@@ -108,7 +108,7 @@ export class GameSyncRuntime extends ProgressSyncRuntime {
       // Versions 1 and 2 use the base reader gate. Never publish a newer
       // account action as an unversioned event, even on an older server.
       const version = row.event.version === 1 || row.event.version === 2 ? undefined : row.event.version
-      if (version && h.scope !== 'account') throw new GameSyncError('game_scope_mismatch')
+      if (version && version !== 24 && h.scope !== 'account') throw new GameSyncError('game_scope_mismatch')
       if (version) {
         const gate = await this.auth.authorized(t => encryptedSyncV3Api.gameReaderGate(t, version))
         this.assertCurrent(context)
@@ -133,7 +133,7 @@ export class GameSyncRuntime extends ProgressSyncRuntime {
       }
       const nonce=Uint8Array.from(row.nonce),ciphertext=Uint8Array.from(row.ciphertext)
       const response=h.scope==='project'
-        ?await this.auth.authorized(t=>encryptedSyncV3Api.pushGame(t,device,items))
+        ?await this.auth.authorized(t=>encryptedSyncV3Api.pushGame(t,device,items,...(version === 24 ? [24] as const : [] as const)))
         :await this.auth.authorized(t=>encryptedSyncV3Api.pushAccount(t,device,[{event:{event_id:h.event_id,canonical_user_id:h.account_id,scope:'account',entity_id:h.entity_id,entity_type:'account_game',operation:'upsert',revision:h.revision,updated_at:h.updated_at,deleted_at:null},object:{crypto_version:2,aad_version:2,nonce,ciphertext}}],version))
       this.assertCurrent(context)
       const receipts=response.value.results

@@ -85,9 +85,9 @@ function workspaceStubs() {
     IonPage: { template: '<div><slot /></div>' },
     IonSpinner: true,
     ProgressWorkspace: {
-      props: ['textSymbols'],
+      props: ['textSymbols', 'activityThreshold'],
       emits: ['record', 'remove'],
-      template: '<div><output class="text-symbols">{{ textSymbols }}</output><button class="progress-record" type="button" @click="$emit(\'record\', { new_total: 25100 })">record</button><button class="progress-remove" type="button" @click="$emit(\'remove\', \'entry-id\')">remove</button></div>',
+      template: '<div><output class="text-symbols" :data-threshold="activityThreshold">{{ textSymbols }}</output><button class="progress-record" type="button" @click="$emit(\'record\', { new_total: 25100 })">record</button><button class="progress-remove" type="button" @click="$emit(\'remove\', \'entry-id\')">remove</button></div>',
     },
     ProjectEditDialog: true,
     ProgressShareMenu: {
@@ -381,6 +381,22 @@ describe('ProjectDetailPage progress sharing', () => {
     expect(wrapper.get('.detail-streak--entity').attributes('aria-label')).toContain('Стрик проекта')
     expect(wrapper.get('.detail-streak--entity').attributes('aria-label')).toContain('7 дн.')
     expect(wrapper.get('.detail-streak--entity').text()).toContain('Максимум: 11')
+  })
+
+  it('keeps the activity threshold and remaining daily work separate in project facts', async () => {
+    const settings = await settingsApi.get()
+    vi.mocked(settingsApi.get).mockResolvedValue({
+      ...settings, values:{ ...settings.values, streak_mode:'activity', streak_min_symbols:120 },
+    })
+    vi.mocked(projectsApi.get).mockResolvedValue(projectFixture({
+      id:'project-id', total:240, today_goal:600, activity_today:150, streak_length:1, streak_status:'Go',
+    }))
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    expect(wrapper.get('.activity-today').text()).toContain('150 / 120')
+    expect(wrapper.get('.detail-facts').text()).toContain('Осталось 360')
+    expect(wrapper.get('.text-symbols').attributes('data-threshold')).toBe('120')
+    wrapper.unmount()
   })
 
   it('shows the stage daily target when a stage is open', async () => {

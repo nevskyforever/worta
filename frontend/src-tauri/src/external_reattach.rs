@@ -200,6 +200,7 @@ pub(super) fn resolve(
                 tx.commit().map_err(|e| e.to_string())?;
                 return document_row(db, p, s)?.ok_or_else(|| "document_missing".into());
             }
+            remember_editor_text(&tx, &id)?;
             let handled =
                 crate::document_sync::normal(&tx, p, &id, doc.clone(), Some(&e["head"]), &now())
                     .map_err(|e| e.to_string())?;
@@ -426,8 +427,10 @@ pub(super) fn progress_proposal(
             return err("sync_source_stale");
         }
     }
-    let (symbols, hash) =
+    let (text, hash) =
         sync_source(&b.0, Path::new(&b.1), b.2.as_deref()).map_err(|_| "sync_source_missing")?;
+    let symbols = text.chars().count();
+    let key = comparison_key(&document_id_for_scope(db, p, s)?, false);
     let head = progress_evidence(db, p, s)?;
     let raw: String = db
         .query_row(
@@ -444,6 +447,9 @@ pub(super) fn progress_proposal(
     )?;
     if !confirm && b.3.as_deref() == Some(&hash) && local.get("progress_baseline_v1") == Some(&head)
     {
+        if previous_text(db, &key)?.is_none() {
+            set_comparison(db, &key, &text)?;
+        }
         return Ok(SyncRunResult {
             changed: false,
             symbols,
@@ -451,7 +457,13 @@ pub(super) fn progress_proposal(
             progress: None,
         });
     }
-    if !confirm && (total - payload["total"].as_f64().unwrap_or(0.0)).abs() < 0.009 {
+    let factor =
+        crate::unit_factor(payload["unit"].as_str().unwrap_or("symbols")).ok_or("invalid_unit")?;
+    if !confirm
+        && (total - payload["total"].as_f64().unwrap_or(0.0)).abs() * factor < 0.009
+        && previous_text(db, &key)?.is_none_or(|old| old == text)
+    {
+        set_comparison(db, &key, &text)?;
         local["progress_baseline_v1"] = head.clone();
         local
             .as_object_mut()
@@ -490,7 +502,8 @@ pub(super) fn progress_proposal(
     if expected != &proposal {
         return err("external_progress_proposal_stale");
     }
-    let (_, entry, _) = record_sync_progress(db, p, s, total, &hash, &now(), Some(&proposal))?;
+    let (_, entry, _) =
+        record_sync_progress(db, p, s, total, &hash, &now(), Some(&proposal), &text)?;
     local["progress_pending_v1"] = proposal.clone();
     local
         .as_object_mut()
@@ -813,7 +826,6 @@ pub(super) fn configure_project_source(
             {
                 return err("sync_source_invalid");
             };
-            parse_docx(&read_stable_source(&path)?.bytes)?;
             (path, None)
         }
         "scrivener" => {
@@ -823,15 +835,17 @@ pub(super) fn configure_project_source(
             if !contains_item(&items, id) {
                 return err("sync_source_stale");
             };
-            sync_source("scrivener", &path, Some(id))?;
             (path, Some(id.to_string()))
         }
         _ => return err("sync_source_invalid"),
     };
+    let (baseline, _) = sync_source(&c.sync_type, &path, source.as_deref())?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
     let id = project_binding_id(&c.project_id, c.stage_id.as_deref());
+    let document_id = document_id_for_scope(&tx, &c.project_id, c.stage_id.as_deref())?;
+    set_comparison(&tx, &comparison_key(&document_id, false), &baseline)?;
     // Keep unknown local payload keys; a new explicit path invalidates only our evidence.
     let raw: Option<String> = tx
         .query_row(

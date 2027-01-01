@@ -123,3 +123,25 @@ describe('ProgressWorkspace', () => {
     expect(wrapper.get('.progress-entry-form').text()).toContain('уже записан')
   })
 })
+
+it('records manual editing in symbols without changing a stage total or its concurrency guard', async () => {
+  const stage = projectFixture({ id: 's', deadline: null, personal_goal: 0, infinite: true, total: 17, progress_heads: ['head'] })
+  const wrapper = mount(ProgressWorkspace, {
+    props: { project: projectFixture({ deadline: null, personal_goal: 0, stages: [stage] }), modelValue: 's', busy: false },
+    global: { plugins: [createPinia()], stubs: ionicStubs },
+  })
+  expect(wrapper.find('#progress-edited-symbols').exists()).toBe(false)
+  await wrapper.setProps({ activityThreshold: 5 })
+  await wrapper.get('#progress-edited-symbols').setValue('0')
+  await wrapper.get('form.edit-entry').trigger('submit')
+  expect(wrapper.emitted('record')).toBeUndefined()
+  expect(wrapper.get('[role="alert"]').text()).toContain('целое число')
+  await wrapper.get('#progress-edited-symbols').setValue('12')
+  await wrapper.get('form.edit-entry').trigger('submit')
+  expect(wrapper.emitted('record')).toEqual([[{
+    new_total: 17, edited_symbols: 12, stage_id: 's', expected_heads: ['head'],
+  }]])
+  await wrapper.setProps({ readOnly: true })
+  expect(wrapper.find('#progress-edited-symbols').exists()).toBe(false)
+  wrapper.unmount()
+})

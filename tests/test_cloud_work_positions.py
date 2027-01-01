@@ -175,7 +175,7 @@ def test_work_positions_upgrade_roundtrip_constraints_and_cascade(cloud_client):
         command.downgrade(config, previous)
     assert client.get(PATH + document, headers=headers).json() == _envelope()
     with engine.begin() as db:
-        assert db.scalar(text('SELECT version_num FROM alembic_version')) == 'sync_profiles'
+        assert db.scalar(text('SELECT version_num FROM alembic_version')) == 'activity_streaks'
         assert db.execute(history).all() == before
         db.execute(text('DELETE FROM sync_events WHERE event_id=:event'), {'event': document})
         assert str(db.scalar(text('SELECT event_id FROM work_positions'))) == mindmap

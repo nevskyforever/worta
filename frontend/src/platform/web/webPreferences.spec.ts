@@ -20,6 +20,16 @@ it('binds padded settings to the account, revision and key', async () => {
   }
 })
 
+it('rejects invalid and incomplete streak schedules', async () => {
+  const key = await generateAccountMasterKey()
+  const rule = {streak_mode:'activity', streak_min_symbols:12, streak_change_day:'2026-02-28', streak_previous_threshold:0} as const
+  for (const invalid of [{streak_min_symbols:0}, {streak_min_symbols:1.5}, {streak_min_symbols:1_000_000_001},
+    {streak_change_day:'2026-02-29'}, {streak_previous_threshold:-1}]) {
+    await expect(sealPreferences(key,'user',{revision:1,values:{...rule,...invalid}})).rejects.toThrow('invalid_preference')
+  }
+  await expect(sealPreferences(key,'user',{revision:1,values:{streak_mode:'activity'}})).rejects.toThrow('invalid_preference')
+})
+
 it('assigns the previous local day strictly before the configured minute', () => {
   const now = new Date(2026, 0, 1, 4, 29, 59)
   expect(writingDate(now, '04:30:00')).toBe('2025-12-31')

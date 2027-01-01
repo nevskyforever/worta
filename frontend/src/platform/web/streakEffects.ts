@@ -99,17 +99,22 @@ function rounded(coins: number, experience: number): GameReward {
   return { coins: decimal(tenth(coins)), experience: decimal(tenth(experience)) }
 }
 
-// The project source retains its v1 proof. The v23 account credit pays the
-// sum of the separately rounded ordinary and local streak rewards exactly once.
-export function creditRewards(account: AccountGameBase, source: ProjectGameEvent, length: number, offset: number) {
+// Round each reward independently before combining them into one account credit.
+export function creditRewards(account: AccountGameBase, source: ProjectGameEvent, length: number, offset: number,
+  goalSymbols = '0.000000') {
   const { action, header } = source
   if (action.kind !== 'writing' && action.kind !== 'completion') throw new Error('game_invalid_rule')
-  if (action.kind === 'writing' && !length) return { ordinary: action.reward, total: action.reward }
+  const norm = Number(progressMicros(goalSymbols)) / 1e6
+  if (action.kind === 'writing' && action.rewards_enabled === false && (norm || length)) throw new Error('game_invalid_rule')
+  if (norm && (source.version !== 24 || action.kind !== 'writing' || progressMicros(action.fact.delta) <= 0n)) throw new Error('game_invalid_rule')
+  if (action.kind === 'writing' && !length && !norm) return { ordinary: action.reward, total: action.reward }
   const { coins, xp, set, relics } = rates(account, new Date(header.updated_at), offset)
   let ordinary = action.reward
   let streak: GameReward | undefined
+  let goal: GameReward | undefined
   if (action.kind === 'writing') {
-    streak = streakRewardForCoefficients(length, account.level, coins * set, xp * set, false)
+    if (length) streak = streakRewardForCoefficients(length, account.level, coins * set, xp * set, false)
+    if (norm) goal = rounded(norm * 0.2 * (1 + (account.level - 1) * 0.15) * coins * set, norm * 2 * xp * set)
   } else {
     const bonus = relics.reduce((sum, item) => item.effect_type === 'completion' ? sum + (item.bonus ?? 0) : sum, 0)
     let multiplier = (header.stage_id === null ? 1 : 0.25) * (set + bonus)
@@ -127,6 +132,7 @@ export function creditRewards(account: AccountGameBase, source: ProjectGameEvent
       streak = rounded(25 * length * coins * set * inflation, 5000 * length * xp * set)
     }
   }
-  const sum = (field: keyof GameReward) => formatGameMicros(progressMicros(ordinary[field]) + (streak ? progressMicros(streak[field]) : 0n))
-  return { ordinary, streak, total: { coins: sum('coins'), experience: sum('experience') } }
+  const sum = (field: keyof GameReward) => formatGameMicros(progressMicros(ordinary[field])
+    + (streak ? progressMicros(streak[field]) : 0n) + (goal ? progressMicros(goal[field]) : 0n))
+  return { ordinary, streak, goal, total: { coins: sum('coins'), experience: sum('experience') } }
 }

@@ -1,5 +1,6 @@
 import type { GameCommandResponse } from './game'
 import type { ProgressUnit } from '@/core/projects/types'
+import type { WritingActivityDay } from '@/core/statistics/writingActivity'
 
 export type { ProgressUnit } from '@/core/projects/types'
 export type { Statistics, StatisticsMetrics } from '@/core/statistics/types'
@@ -14,6 +15,7 @@ export type ProjectSort = (typeof PROJECT_SORTS)[number]
 export type WorkMethod = 'manual' | 'sync' | 'app'
 
 export interface ProgressEntry {
+  edited_symbols?: number
   writing_day?: string
   id: string
   new_total: number
@@ -45,6 +47,7 @@ export interface Project {
   planning_date: string
   plan_daily_goal: number | null
   added_today: number
+  activity_today?: number
   remaining: number | null
   streak_enabled: boolean
   streak_status: string | null
@@ -119,6 +122,7 @@ export interface ProjectListQuery {
 }
 
 export interface ProgressCreate {
+  edited_symbols?: number
   expected_heads?: string[]
   new_total: number
   stage_id?: string | null
@@ -144,6 +148,7 @@ export interface TodaySummary {
   date: string
   symbols: number
   projects: TodayProjectSummary[]
+  activity?: WritingActivityDay[]
 }
 
 export interface GlobalStreakSummary {

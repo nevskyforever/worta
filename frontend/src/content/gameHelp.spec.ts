@@ -15,10 +15,32 @@ function article(sections: HelpSection[], key: string) {
 }
 
 describe('Game help on desktop and web', () => {
+  it.each(bundledLanguages())('explains activity and project search using the $code interface labels', async ({ code }) => {
+    const result = flatten(await bundledHelp(code))
+    const labels = await bundledLocale(code)
+    const activity = article(result, 'statistics_share').textContent
+    for (const key of ['Написано сегодня', 'Писательская активность', 'Изменение объёма', 'Всего изменений',
+      'Проекты и этапы', 'За период', 'За день']) {
+      expect(activity).toContain(labels[key])
+    }
+    expect(activity).toMatch(/\b7\b.*\b30\b/)
+    expect(article(result, 'project_list').textContent).toContain(labels['Поиск по проектам и этапам'])
+    for (const key of ['Период', '7 дней', '30 дней', 'Активных дней', 'Активность по дням', 'Добавлено', 'Удалено',
+      'Редактура', 'Символы', 'Пока нет записей за этот период.', 'В этот день нет записей.',
+      'Объём редактуры указан без учёта прироста и сокращений.', 'Подробная статистика недоступна.',
+      'Здесь появятся тексты проектов и этапов после первого открытия редактора.', 'Проект или этап', 'Выберите этап',
+      'Этап', 'Удалённый этап', 'Удалённый проект', 'Синхронизировано проектов — {projects}, этапов — {stages}.']) {
+      expect(labels[key], key).toBeTruthy()
+      if (code !== 'ru') expect(labels[key], key).not.toMatch(/[а-яё]/iu)
+    }
+  })
+
   it.each(bundledLanguages())('describes the current controls in $code and preserves game rules', async ({ code }) => {
     const result = flatten(await bundledHelp(code))
     const labels = await bundledLocale(code)
-    const keys = ['character_skills', 'shop_inventory', 'web_game_shop', 'cloud_game_sync', 'cabinet', 'specializations', 'streaks']
+    const keys = ['character_skills', 'shop_inventory', 'web_game_shop', 'cloud_game_sync', 'cabinet',
+      'specializations', 'streaks', 'settings', 'deadlines', 'progress_records', 'synchronization', 'statistics_share',
+      'projects', 'project_list', 'mind_maps']
     for (const key of keys) {
       const updated = article(result, key)
       expect(updated.querySelector('h2')?.textContent).toBeTruthy()
@@ -29,7 +51,14 @@ describe('Game help on desktop and web', () => {
     for (const key of ['Рост стрика по дням', 'Бонус за старт сегодня', 'Бонус за продление сегодня',
       'С учётом эффектов на момент открытия', 'Итого', 'Базовая награда', 'Вклад эффектов',
       'Предварительный расчёт. Начисление зависит от синхронизации стрика.', 'Не удалось обновить статистику стрика.',
-      'Цель выполнена', 'Выполните дневную цель хотя бы в одном проекте или этапе с включённым стриком.']) {
+      'День засчитан', 'Начните или продлите стрик хотя бы в одном проекте или этапе.',
+      'Начать отслеживать серии', 'Условие продления стрика', 'Ежедневная активность', 'Выполнение дневной цели',
+      'Поиск по проектам и этапам', 'Писательская активность', 'Активность по дням', 'Активных дней',
+      'Всего изменений', 'Изменение объёма', 'Проекты и этапы', 'За день', 'За период', '7 дней', '30 дней',
+      'Подробная статистика недоступна.', 'Пока нет записей за этот период.', 'В этот день нет записей.',
+      'Объём редактуры указан без учёта прироста и сокращений.', 'Добавлено', 'Редактура', 'Удалено',
+      'Минимум символов за день', 'Активность сегодня', 'Записать редактуру', 'Отредактировано символов',
+      'Получен бонус {0} монет и {1} оп. за выполнение дневной цели.']) {
       expect(labels[key]).toBeTruthy()
       if (code !== 'ru') expect(labels[key]).not.toMatch(/[а-яё]/iu)
     }

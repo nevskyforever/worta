@@ -183,7 +183,7 @@ describe('StageWorkspace', () => {
     expect(wrapper.emitted('add')).toHaveLength(1)
   })
 
-  it('shows stage streaks only when stages own the legacy streak plan', () => {
+  it('shows stage streaks only when the parent has no deadline or personal plan', async () => {
     const stage = projectFixture({
       id: 'stage-a',
       deadline: '2027-05-10',
@@ -194,6 +194,7 @@ describe('StageWorkspace', () => {
       props: {
         project: projectFixture({
           deadline: null,
+          personal_goal: 0,
           stages_enabled: true,
           stages: [stage],
         }),
@@ -205,5 +206,9 @@ describe('StageWorkspace', () => {
 
     expect(wrapper.get('.stage-streak').attributes('aria-label')).toContain('Стрик этапа')
     expect(wrapper.get('.stage-streak').attributes('aria-label')).toContain('3 дн.')
+    await wrapper.setProps({ project: projectFixture({
+      deadline: null, personal_goal: 300, stages_enabled: true, stages: [stage],
+    }) })
+    expect(wrapper.find('.stage-streak').exists()).toBe(false)
   })
 })

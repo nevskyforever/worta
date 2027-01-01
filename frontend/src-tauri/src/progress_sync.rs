@@ -156,6 +156,7 @@ pub fn transition(e: &codec::Event, mut parents: HashMap<String, Chain>) -> Resu
                 || new.writing_time != original.writing_time
                 || new.writing_day != original.writing_day
                 || new.unit != original.unit
+                || new.edited_symbols != original.edited_symbols
                 || (e.header.operation == "tombstone" || index > 0) && new.delta != original.delta
             {
                 return Err("progress_rebase_invalid".into());
@@ -177,6 +178,7 @@ pub fn transition(e: &codec::Event, mut parents: HashMap<String, Chain>) -> Resu
                 || new.entry_id == *from
                 || new.delta != original.delta
                 || new.unit != original.unit
+                || new.edited_symbols != original.edited_symbols
                 || new.occurred_at != original.occurred_at
                 || new.writing_time != original.writing_time
                 || new.writing_day != original.writing_day
@@ -432,6 +434,7 @@ fn fact(raw: &Value, unit: &str) -> Result<codec::Fact> {
         let f: codec::Fact =
             serde_json::from_value(v.clone()).map_err(|_| "invalid_progress_source")?;
         if raw["id"].as_str() != Some(&f.entry_id)
+            || raw["edited_symbols"].as_u64() != f.edited_symbols
             || raw["new_total_symbols"]
                 .as_f64()
                 .map(amount)
@@ -462,6 +465,10 @@ fn fact(raw: &Value, unit: &str) -> Result<codec::Fact> {
     };
     let f = codec::Fact {
         entry_id: raw["id"].as_str().ok_or("invalid_progress_source")?.into(),
+        edited_symbols: raw
+            .get("edited_symbols")
+            .map(|v| v.as_u64().ok_or("invalid_progress_source"))
+            .transpose()?,
         new_total: amount(
             raw["new_total_symbols"]
                 .as_f64()
@@ -600,6 +607,7 @@ fn read_source(db: &Connection, p: &str, s: Option<&str>, repair: Option<&Chain>
                             | "new_total_symbols"
                             | "added"
                             | "added_symbols"
+                            | "edited_symbols"
                             | "added_progress"
                             | "created_at"
                             | "writing_day"
@@ -1023,6 +1031,9 @@ fn projection(db: &Connection, p: &str, s: Option<&str>, c: &Chain) -> Result<(V
             f.occurred_at.clone().ok_or("invalid_progress_payload")?
         };
         entries.push(json!({"id":f.entry_id,"recorded_unit":f.unit,"progress_fact":f,"new_total":display_fact(absolute,&unit,&f.unit)?,"new_total_symbols":absolute as f64/1_000_000.0,"added":display_fact((delta*1_000_000.0)as i128,&unit,&f.unit)?,"added_symbols":delta,"added_progress":if goal_symbols>0.0{delta/goal_symbols*100.0}else{0.0},"created_at":created,"writing_day":f.writing_day}));
+        if let Some(edited) = f.edited_symbols {
+            entries.last_mut().expect("just projected")["edited_symbols"] = edited.into();
+        }
     }
     let day =
         crate::streaks::logical_writing_day(db).map_err(|_| "progress_writing_day_invalid")?;

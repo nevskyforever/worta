@@ -24,6 +24,8 @@ import {
   trashOutline,
 } from 'ionicons/icons'
 
+import { activityThreshold, displayedStreak } from '@/core/progress/streakPreferences'
+import type { SettingsValues } from '@/types/content'
 import ProgressWorkspace from '@/components/projects/ProgressWorkspace.vue'
 import ProjectEditDialog from '@/components/projects/ProjectEditDialog.vue'
 import ProgressShareMenu from '@/components/projects/ProgressShareMenu.vue'
@@ -90,17 +92,11 @@ const streaksEnabled = ref(false)
 const gameModeEnabled = ref(false)
 const stageSort = ref<StageSort>('manual')
 let stageSortSaveChain: Promise<void> = Promise.resolve()
-const displayedStreakEntity = computed<Project | null>(() => {
-  if (!streaksEnabled.value || !store.currentProject) return null
-  if (isStageDetail.value && project.value.deadline === null) {
-    return detailEntity.value.deadline !== null && detailEntity.value.streak_enabled
-      ? detailEntity.value
-      : null
-  }
-  return project.value.deadline !== null && project.value.streak_enabled
-    ? project.value
-    : null
-})
+const streakSettings = ref<SettingsValues>()
+const threshold = computed(() => streaksEnabled.value && project.value
+  ? activityThreshold(streakSettings.value, project.value.planning_date) : undefined)
+const displayedStreakEntity = computed(() => streaksEnabled.value && store.currentProject
+  ? displayedStreak(project.value, openedStage.value, threshold.value) : null)
 const displayedStreakScope = computed<'project' | 'stage'>(() =>
   displayedStreakEntity.value === openedStage.value ? 'stage' : 'project',
 )
@@ -233,6 +229,7 @@ async function loadStreakSummaries(): Promise<void> {
   try {
     const settings = await settingsApi.get()
     streaksEnabled.value = enabledSetting(settings.values.global_streak)
+    streakSettings.value = settings.values
     gameModeEnabled.value = enabledSetting(settings.values.game_mode)
     const savedStageSort = settings.values.frontend_stage_sort
     if (
@@ -687,7 +684,7 @@ onBeforeUnmount(() => {
 
         <article v-else-if="store.currentProject" class="project-detail">
           <ProjectOverview :project="project" :detail-entity="detailEntity" :is-shared-project="isSharedProject"
-            :displayed-streak-entity="displayedStreakEntity" :displayed-streak-scope="displayedStreakScope">
+            :activity-threshold="threshold" :displayed-streak-entity="displayedStreakEntity" :displayed-streak-scope="displayedStreakScope">
             <nav class="project-actions" :aria-label="t('Действия проекта')">
               <button
                 v-if="detailEntity.status !== 'завершен' && selectedSyncEntity.work_method !== 'app'"
@@ -785,6 +782,7 @@ onBeforeUnmount(() => {
             :busy="store.detailBusy || progressDeleteRunning"
             :sharing="sharingProgress"
             :streaks-enabled="streaksEnabled"
+            :activity-threshold="threshold"
             :stage-sort="stageSort"
             @add="openStageCreate"
             @edit="openStageEdit"
@@ -797,8 +795,9 @@ onBeforeUnmount(() => {
             @sync="synchronizeStage"
             @sort="saveStageSort"
           />
-            <ProgressWorkspace
+          <ProgressWorkspace
             v-model="selectedEntityId"
+            :activity-threshold="threshold"
             :project="project"
             :busy="store.detailBusy"
             :submitting="store.detailOperation === 'record-progress'"

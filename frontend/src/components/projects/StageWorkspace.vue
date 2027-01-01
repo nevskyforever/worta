@@ -9,6 +9,7 @@ import type { Project } from '@/types/api'
 import AnimatedNumber from '@/components/ui/AnimatedNumber.vue'
 import ProgressRing from '@/components/ui/ProgressRing.vue'
 import ProgressShareMenu from './ProgressShareMenu.vue'
+import { displayedStreak } from '@/core/progress/streakPreferences'
 import StreakBadge from './StreakBadge.vue'
 
 export type StageSort = 'manual' | 'progress' | 'updated' | 'deadline' | 'name'
@@ -18,6 +19,7 @@ const props = withDefaults(defineProps<{
   busy: boolean
   sharing?: boolean
   streaksEnabled?: boolean
+  activityThreshold?: number
   cloud?: boolean
   allowAdd?: boolean
   allowComplete?: boolean
@@ -82,7 +84,7 @@ function canComplete(stage: Project): boolean {
   return stage.status !== 'завершен' && !stage.infinite && stage.goal !== null && stage.total >= stage.goal
 }
 function showStageStreak(stage: Project): boolean {
-  return props.streaksEnabled && props.project.deadline === null && stage.deadline !== null && stage.streak_enabled
+  return props.streaksEnabled && displayedStreak(props.project, stage, props.activityThreshold) === stage
 }
 function requestRemove(stage: Project): void {
   const confirmed = window.confirm(t(sharedProject.value

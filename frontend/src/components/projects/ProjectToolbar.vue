@@ -21,13 +21,13 @@ const layoutLabels = {
 <template>
   <section class="project-toolbar" :class="{ phone }" :aria-label="t('Поиск и фильтры проектов')">
     <label class="search-field" for="project-search">
-      <span class="visually-hidden">{{ t('Поиск проектов') }}</span>
+      <span class="visually-hidden">{{ t('Поиск по проектам и этапам') }}</span>
       <IonIcon :icon="searchOutline" aria-hidden="true" />
       <input
         id="project-search"
         v-model="search"
         type="search"
-        :placeholder="t(phone ? 'Поиск' : 'Поиск по проектам и источникам')"
+        :placeholder="t(phone ? 'Поиск' : 'Поиск по проектам и этапам')"
         autocomplete="off"
       />
       <button

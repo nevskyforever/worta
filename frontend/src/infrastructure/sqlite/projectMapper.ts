@@ -58,6 +58,8 @@ function progressEntry(row: SqliteProgressRow): ProgressEntry {
     new_total_symbols: numberOr(payload.new_total_symbols, 0),
     added: numberOr(payload.added, row.added_progress ?? 0),
     added_symbols: numberOr(payload.added_symbols, row.added_symbols ?? 0),
+    ...(typeof payload.edited_symbols === 'number' && payload.edited_symbols > 0
+      ? { edited_symbols: payload.edited_symbols } : {}),
     added_progress: numberOr(payload.added_progress, row.added_progress ?? 0),
     created_at: stringOr(payload.created_at, row.created_at) ?? '',
   }

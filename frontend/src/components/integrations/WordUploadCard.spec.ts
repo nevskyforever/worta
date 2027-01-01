@@ -58,6 +58,17 @@ describe('WordUploadCard', () => {
     expect(wrapper.get('[role="alert"]').text()).toContain('.docx')
   })
 
+  it.each([['Роман', 'Выберите этап'], ['Общий проект', 'Выберите источник']])('names the target in %s', async (name, label) => {
+    const project = projectFixture({name, stages:[projectFixture({id:'s'})]})
+    const wrapper = mount(WordUploadCard, {
+      props:{projects:[project]},
+      global:{plugins:[createPinia()], stubs:{IonIcon:true,IonSpinner:true}},
+    })
+    await wrapper.get('#word-import-project').setValue(project.id)
+    expect(wrapper.get('#word-import-stage').text()).toContain(label)
+    wrapper.unmount()
+  })
+
   it('routes an import to the selected project through the authoritative endpoint', async () => {
     const project = projectFixture()
     const updated = projectFixture({ total: 12_345, progress: 24.69 })

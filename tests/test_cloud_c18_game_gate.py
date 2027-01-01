@@ -26,7 +26,7 @@ def declaration(device):
 
 def test_game_capability_strict_schema():
     body = declaration(str(uuid4()))
-    for field in ('merge_events', 'reconcile_events', 'auto_freeze_events', 'streak_reward_events'):
+    for field in ('merge_events', 'reconcile_events', 'auto_freeze_events', 'streak_reward_events', 'activity_events'):
         assert getattr(GameReaderCapabilities.model_validate(body).account, field) is False
         for domain, value in (('project', True), ('account', 1), ('account', 'true'), ('account', None)):
             invalid = deepcopy(body)
@@ -198,7 +198,7 @@ def test_game_registered_all_device_gate_and_progress_dependency(cloud_client):
         assert client.put(PATH, headers=headers, json=request).status_code == 204
     assert client.get(merges, headers=headers).json() == dict(ready=True, missing_devices=0)
     reconciliations = PATH + '?web_game_version=21'
-    assert client.get(PATH + '?web_game_version=24', headers=headers).status_code == 422
+    assert client.get(PATH + '?web_game_version=25', headers=headers).status_code == 422
     for missing, device in zip((3, 2, 1), devices):
         assert client.get(reconciliations, headers=headers).json() == dict(ready=False, missing_devices=missing)
         request['device_id'] = device
@@ -218,6 +218,17 @@ def test_game_registered_all_device_gate_and_progress_dependency(cloud_client):
         request['device_id'] = device
         request['account']['streak_reward_events'] = True
         assert client.put(PATH, headers=headers, json=request).status_code == 204
+    assert client.get(rewards, headers=headers).json() == dict(ready=True, missing_devices=0)
+    activity = PATH + '?web_game_version=24'
+    for missing, device in zip((3, 2, 1), devices):
+        assert client.get(activity, headers=headers).json() == dict(ready=False, missing_devices=missing)
+        request['device_id'] = device
+        request['account']['activity_events'] = True
+        assert client.put(PATH, headers=headers, json=request).status_code == 204
+    assert client.get(activity, headers=headers).json() == dict(ready=True, missing_devices=0)
+    del request['account']['activity_events']
+    assert client.put(PATH, headers=headers, json=request).status_code == 204
+    assert client.get(activity, headers=headers).json() == dict(ready=False, missing_devices=1)
     assert client.get(rewards, headers=headers).json() == dict(ready=True, missing_devices=0)
     del request['account']['streak_reward_events']
     assert client.put(PATH, headers=headers, json=request).status_code == 204
@@ -268,7 +279,7 @@ def test_game_forward_upgrade_preserves_registered_devices(cloud_client):
     device = str(uuid4())
     assert client.put(f'/api/v1/sync/devices/{device}', headers=headers).status_code == 200
     config = Config(str(ROOT / 'alembic.ini'))
-    assert ScriptDirectory.from_config(config).get_heads() == ['sync_profiles']
+    assert ScriptDirectory.from_config(config).get_heads() == ['activity_streaks']
     command.downgrade(config, 'c18_progress_readers')
     with engine.connect() as db:
         before = db.execute(text('SELECT user_id,device_id,last_ack_sequence,progress_reader_version FROM sync_devices')).all()
@@ -277,11 +288,12 @@ def test_game_forward_upgrade_preserves_registered_devices(cloud_client):
     with engine.connect() as db:
         assert db.execute(text('SELECT user_id,device_id,last_ack_sequence,progress_reader_version FROM sync_devices')).all() == before
         assert db.execute(text('SELECT project_game_frame_version,project_game_codec_version,project_game_reader_version,project_game_compression_zero,account_game_frame_version,account_game_codec_version,account_game_reader_version,account_game_compression_zero FROM sync_devices')).one() == (0, 0, 0, False, 0, 0, 0, False)
-        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'sync_profiles'
+        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'activity_streaks'
         assert db.scalar(text('SELECT account_game_merge_events FROM sync_devices')) is False
         assert db.scalar(text('SELECT account_game_reconcile_events FROM sync_devices')) is False
         assert db.scalar(text('SELECT account_game_auto_freeze_events FROM sync_devices')) is False
         assert db.scalar(text('SELECT account_game_streak_reward_events FROM sync_devices')) is False
+        assert db.scalar(text('SELECT account_game_activity_events FROM sync_devices')) is False
     accept_current_legal_documents(client,headers)
     assert client.get(PATH, headers=headers).json() == dict(ready=False, missing_devices=1)
     reader = declaration(device)
@@ -396,7 +408,7 @@ def test_game_opaque_publication_gate_blocks_both_domains_and_non_game_continuat
     assert client.post(account_push, headers=headers, params={**snapshot, 'web_game_version': 20}, json=edit).status_code == 422
     assert client.post(account_push, headers=headers, params={**snapshot, 'web_game_version': 21}, json=edit).status_code == 422
     assert client.post(account_push, headers=headers, params={**snapshot, 'web_game_version': 23}, json=edit).status_code == 422
-    assert client.post(account_push, headers=headers, params={'native_game_version': 24}, json=edit).status_code == 422
+    assert client.post(account_push, headers=headers, params={'native_game_version': 25}, json=edit).status_code == 422
     denied_freeze = client.post(account_push, headers=headers, params={**snapshot, 'web_game_version': 22}, json=edit)
     assert denied_freeze.status_code == 409 and denied_freeze.json()['detail']['code'] == 'game_readers_not_ready'
     native = deepcopy(edit)
@@ -453,7 +465,7 @@ def test_game_opaque_publication_gate_blocks_both_domains_and_non_game_continuat
     with pytest.raises(RuntimeError, match='version 23 streak reward reader support'):
         command.downgrade(config, 'document_delta')
     with engine.connect() as db:
-        assert db.scalar(text('SELECT version_num FROM alembic_version')) == 'sync_profiles'
+        assert db.scalar(text('SELECT version_num FROM alembic_version')) == 'activity_streaks'
         assert db.scalar(text('SELECT count(*) FROM sync_devices WHERE account_game_merge_events')) == 3
         assert db.scalar(text('SELECT count(*) FROM sync_devices WHERE account_game_reconcile_events')) == 3
         assert db.scalar(text('SELECT count(*) FROM sync_devices WHERE account_game_auto_freeze_events')) == 3

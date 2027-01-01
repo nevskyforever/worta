@@ -3,10 +3,12 @@ import { gameActionId, transitionGame } from '@/cloud/gameProjectTransition'
 import { progressMicros } from '@/cloud/progressCodec'
 import { canonicalizeSyncTimestamp } from '@/cloud/syncTimestamp'
 import { UNIT_FACTORS } from '@/core/projects/units'
+import { activityThreshold } from '@/core/progress/streakPreferences'
+import type { SettingsValues } from '@/types/content'
 import type { BrowserCloudProjectRead, EmptyCatalogRead } from './cloudRead'
 import { coveredByPlan, cumulativePlan } from './cumulativePlan'
 import type { OnlineProjectGame } from './onlineProgress'
-import type { StreakPlan } from './streakGrowth'
+import { hasStreakPlan, type StreakPlan } from './streakGrowth'
 
 type Read = BrowserCloudProjectRead | EmptyCatalogRead
 type Project = NonNullable<BrowserCloudProjectRead['autoFreezeProjects']>[number]
@@ -15,7 +17,6 @@ type Candidate = { day: string; project: string; planned: boolean; target: AutoF
 const DAY = 86_400_000
 const following = (last: string) => new Date(Date.parse(last) + DAY).toISOString().slice(0, 10)
 const active = (p: StreakPlan) => ['active', 'активен'].includes(p.status)
-const hasPlan = (p: StreakPlan) => p.streak_enabled && !!(p.deadline || p.personal_goal > 0)
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
 
 // Verify both the balance available on that date and the current balance.
@@ -24,9 +25,11 @@ function covered(project: Project, owner: OnlineProjectGame, settings: StreakPla
   const writes = owner.writes
   if (!writes || (settings.deadline && day > settings.deadline) || !coveredByPlan(writes, day)) return false
   const plan = cumulativePlan(writes, settings, day)
-  const chain = project.progress.find(p => p.stage_id === owner.event.header.stage_id)
-  if (!chain || chain.conflicted || !plan || plan.target <= 0) return false
-  const total = progressMicros(chain.entries.at(-1)?.new_total ?? chain.base_total)
+  const stage = owner.event.header.stage_id
+  const chains = project.progress.filter(p => stage === null && project.metadata.stages_enabled
+    ? p.stage_id !== null : p.stage_id === stage)
+  if (!chains.length || chains.some(chain => chain.conflicted || chain.migration) || !plan || plan.target <= 0) return false
+  const total = chains.reduce((sum, chain) => sum + progressMicros(chain.entries.at(-1)?.new_total ?? chain.base_total), 0n)
   const factor = UNIT_FACTORS[settings.unit as keyof typeof UNIT_FACTORS]
   return Number(total) / 1e6 / factor + 1e-9 >= plan.target
 }
@@ -41,7 +44,7 @@ export function calendarAvailable(current: Read): boolean {
 
 // Choose one atomic account transition. Recompute from the verified server
 // snapshot after each commit, including the remaining inventory and all owners.
-function decide(current: Read, today: string, gameMode: boolean): Action | undefined {
+function decide(current: Read, today: string, gameMode: boolean, preferences?: SettingsValues): Action | undefined {
   const game = current.game
   const projects = current.projectId === null ? [] : current.autoFreezeProjects
   if (!game || !projects || !calendarAvailable(current)) return
@@ -61,20 +64,28 @@ function decide(current: Read, today: string, gameMode: boolean): Action | undef
     if (!active(parent)) continue
     for (const owner of project.games) {
       const { stage_id, event_id } = owner.event.header
-      if (stage_id !== null && (!parent.stages_enabled || hasPlan(parent))) continue
+      if (stage_id !== null && (!parent.stages_enabled || hasStreakPlan(parent))) continue
       const settings = stage_id === null ? parent : project.structure?.stages.find(s => s.header.entity_id === stage_id)?.stage
-      if (!settings || !active(settings) || settings.infinite || !hasPlan(settings)) continue
+      if (!settings || !active(settings) || !settings.streak_enabled) continue
       const streak = owner.displayStreak ?? owner.state.streak
       const last = streak.history.at(-1)
       if (!streak.enabled || !last || last.day >= today || Date.parse(today) - Date.parse(last.day) > 10_000 * DAY) continue
       const day = following(last.day)
+      const plannedOwner = hasStreakPlan(settings)
+      if (!plannedOwner && (activityThreshold(preferences, day) === undefined || stage_id === null && parent.stages_enabled)) continue
       if (settings.deadline && day > settings.deadline) continue
       // An opted-out source must never be charged via global-only fallback.
       if (globalDay && ((day >= globalDay && day < today) || (last.frozen && last.day >= globalDay))) hasGlobalSource = true
-      const planned = covered(project, owner, settings, day)
+      const planned = plannedOwner && covered(project, owner, settings, day)
       // The global history must first be extended, or an earlier loss recorded.
       if (planned && globalDay && day > globalDay) continue
-      if (!planned && (!before.enabled || !settings.auto_freeze || !affordable(day, settings.deadline))) continue
+      // When activity mode ended mid-gap, only reserve items for days on
+      // which this owner could still extend its streak.
+      const boundary = preferences?.streak_change_day
+      const end = !plannedOwner && boundary && day <= boundary && boundary < today
+        && (!settings.deadline || boundary < settings.deadline) && activityThreshold(preferences, today) === undefined
+        ? boundary : settings.deadline
+      if (!planned && (!before.enabled || !settings.auto_freeze || !affordable(day, end))) continue
       // Preserve the remaining stock for a multi-day gap already in progress.
       if (!planned && last.frozen) continuing.add(project.projectId)
       rows.push({ day, project: project.projectId, planned, target: { stage_id, project_event_id: event_id } })
@@ -99,13 +110,14 @@ function decide(current: Read, today: string, gameMode: boolean): Action | undef
     : { kind: 'auto_freeze', ...group, before_count: count, after_count: count - 1 }
 }
 
-export function needsAutoFreeze(current: Read, today: string, gameMode = true): boolean {
-  return !!decide(current, today, gameMode)
+export function needsAutoFreeze(current: Read, today: string, gameMode = true, preferences?: SettingsValues): boolean {
+  return !!decide(current, today, gameMode, preferences)
 }
 
-export async function nextAutoFreeze(current: Read, deviceId: string, today: string, gameMode = true): Promise<AccountGameEvent | undefined> {
+export async function nextAutoFreeze(current: Read, deviceId: string, today: string, gameMode = true,
+  preferences?: SettingsValues): Promise<AccountGameEvent | undefined> {
   const game = current.game
-  const action = decide(current, today, gameMode)
+  const action = decide(current, today, gameMode, preferences)
   if (!game || !action) return
   const h = game.head
   const id = action.kind === 'freeze'

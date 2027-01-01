@@ -115,6 +115,8 @@ def cutover(request: V3CutoverRequest,
     'requestBody': {'required': True, 'content': {'application/json': {'schema': _PUSH_SCHEMA}}},
 })
 async def encrypted_push(http_request: Request,
+                         web_game_version: int | None = Query(default=None),
+                         native_game_version: int | None = Query(default=None),
                          web_progress_version: int | None = Query(default=None),
                          web_document_version: int | None = Query(default=None),
                          web_stage_version: int | None = Query(default=None),
@@ -153,7 +155,13 @@ async def encrypted_push(http_request: Request,
         if web_progress_version != 1 or expected_cursor is None or expected_epoch is None or progress_parent is None:
             raise _error(SyncProtocolError('web_progress_parameters_invalid', 'Invalid Web Progress parameters.', 422))
         web_progress = (expected_cursor, expected_epoch, progress_parent)
+    if web_game_version is not None and (web_game_version != 24 or web_progress is None):
+        raise _error(SyncProtocolError('game_parameters_invalid', 'Invalid Web activity version.', 422))
+    if native_game_version is not None and (native_game_version != 24 or any(
+            x is not None for x in (web_progress, web_document, web_stage, web_metadata))):
+        raise _error(SyncProtocolError('game_parameters_invalid', 'Invalid native activity version.', 422))
     return await _push(http_request, current, session, web_progress=web_progress, web_document=web_document,
+                       activity_event=native_game_version == 24 or web_game_version == 24,
                        web_metadata=web_metadata, web_stage=web_stage)
 
 
@@ -230,6 +238,7 @@ def read_preferences(request: Request, response: Response, current: Authenticate
 
 @router.put('/preferences', response_model=int)
 def write_preferences(body: WebPreferences, request: Request, current: AuthenticatedUser = Depends(get_current_accepted_user),
+                      web_game_version: int | None = Query(default=None),
                       session: Session = Depends(get_cloud_session)) -> int:
     profile = read_profile(request)
     producer, = read_producers(request, 1)
@@ -239,7 +248,15 @@ def write_preferences(body: WebPreferences, request: Request, current: Authentic
         raise HTTPException(422, detail={'code': 'invalid_preferences_envelope'})
     params = dict(uid=current.user.id, revision=body.revision, nonce=decode_canonical_base64url(envelope.nonce),
                   ciphertext=ciphertext, profile=profile, producer=producer, baseline=BASELINE_PROFILE)
-    # Separate from project events. No impact on native reader eligibility or ACK.
+    if web_game_version is not None:
+        if web_game_version != 24:
+            raise HTTPException(422, detail={'code': 'preferences_version_invalid'})
+        service = SyncService()
+        state = SyncRepository().ensure_user_state(session, current.user.id, lock=True)
+        if not service.game_gate(session, current.user.id, activity=True)[0]:
+            raise HTTPException(409, detail={'code': 'game_readers_not_ready'})
+        state.activity_required = True
+    # Preferences never advance the project cursor or ACK.
     statement = ("""
         INSERT INTO web_preferences (user_id,revision,nonce,ciphertext,format_profile,producer_app_version)
         VALUES (:uid,:revision,:nonce,:ciphertext,:profile,:producer)
@@ -386,7 +403,7 @@ async def workspace_push(http_request: Request,
                          order_parent: UUID | None = Query(default=None),
                          current: AuthenticatedUser = Depends(get_current_accepted_user),
                          session: Session = Depends(get_cloud_session)) -> V3EncryptedSyncPushResponse:
-    if web_game_version is not None and (web_game_version != 23 or reward_parent is None):
+    if web_game_version is not None and (web_game_version not in (23, 24) or reward_parent is None and (web_game_version != 24 or progress_version != 1)):
         raise _error(SyncProtocolError('workspace_parameters_invalid', 'Invalid workspace reward version.', 422))
     if progress_version not in (None, 1) or ((reward_parent or progress_parent) and progress_version is None):
         raise _error(SyncProtocolError('workspace_parameters_invalid', 'Invalid workspace progress parameters.', 422))
@@ -399,7 +416,7 @@ async def workspace_push(http_request: Request,
         raise _error(SyncProtocolError('workspace_parameters_invalid', 'Invalid retained note parameters.', 422))
     return await _push(http_request, current, session, workspace=(expected_cursor, expected_epoch, workspace_parent), order_parent=order_parent,
                        reward_parent=reward_parent, workspace_progress=progress_version == 1, progress_parent=progress_parent,
-                       streak_reward_event=web_game_version == 23, note_parents=note_parent,
+                       streak_reward_event=web_game_version == 23, activity_event=web_game_version == 24, note_parents=note_parent,
                        retained_notes=None if retained_note is None else [int(i) for i in retained_note],
                        map_parents=None if map_parent is None else [None if v == 'new' else v for v in map_parent],
                        material=material_version == 1, structure=structure_version == 1,
@@ -413,7 +430,7 @@ async def _push(http_request: Request, current: AuthenticatedUser, session: Sess
                 web_stage: tuple[int, int, UUID, UUID | None] | None = None,
                 workspace_cover: bool = False, material: bool = False, structure: bool = False, workspace_bootstrap: UUID | None = None,
                 reward_parent: UUID | None = None, workspace_progress: bool = False, progress_parent: UUID | None = None,
-                streak_reward_event: bool = False,
+                streak_reward_event: bool = False, activity_event: bool = False,
                 order_parent: UUID | None = None,
                 note_parents: list[UUID] | None = None,
                 retained_notes: list[int] | None = None,
@@ -422,6 +439,9 @@ async def _push(http_request: Request, current: AuthenticatedUser, session: Sess
     body = await _read_encrypted_push_body(http_request)
     try:
         request = (RewardBatch if reward_parent else V3EncryptedSyncPushRequest).model_validate_json(body)
+        if activity_event and not reward_parent and (len(request.items) != 1 or request.items[0].event.entity_type not in (
+                ('progress',) if workspace or web_progress else ('progress', 'project_game'))):
+            raise _error(SyncProtocolError('game_parameters_invalid', 'Invalid activity batch.', 422))
     except ValidationError as error:
         raise RequestValidationError(error.errors()) from None
     try:
@@ -429,9 +449,9 @@ async def _push(http_request: Request, current: AuthenticatedUser, session: Sess
             SyncService().push_encrypted, session, current.user.id, request.device_id,
             request.items, transport_version=3,
             format_profile=read_profile(http_request), producers=read_producers(http_request, len(request.items)),
-            accepts_delta=_accepts_document_delta(http_request), web_progress=web_progress, web_document=web_document, web_metadata=web_metadata,
+            accepts_delta=_accepts_document_delta(http_request), accepts_activity=_accepts_activity(http_request), web_progress=web_progress, web_document=web_document, web_metadata=web_metadata,
             web_stage=web_stage, reward_parent=reward_parent, workspace_progress=workspace_progress, progress_parent=progress_parent,
-            streak_reward_event=streak_reward_event,
+            streak_reward_event=streak_reward_event, activity_event=activity_event,
             workspace_cover=workspace_cover, workspace_bootstrap=workspace_bootstrap, order_parent=order_parent,
             map_parents=map_parents, note_parents=note_parents, retained_notes=retained_notes,
             workspace=workspace, material=material, structure=structure,
@@ -443,6 +463,10 @@ async def _push(http_request: Request, current: AuthenticatedUser, session: Sess
                                 duplicate=row.duplicate) for row in results],
         current_cursor=cursor,
     )
+
+
+def _accepts_activity(request: Request) -> bool:
+    return request.headers.getlist('X-Worta-Game-Reader') == ['24']
 
 
 def _accepts_document_delta(request: Request) -> bool:
@@ -509,7 +533,7 @@ def encrypted_pull(request: Request, response: Response, device_id: UUID,
     selective = _selective(request)
     try:
         rows, next_cursor, has_more, _ = SyncService().pull_encrypted_v3(
-            session, current.user.id, device_id, since, limit, accepts_delta=_accepts_document_delta(request),
+            session, current.user.id, device_id, since, limit, accepts_delta=_accepts_document_delta(request), accepts_activity=_accepts_activity(request),
             selective=selective,
         )
         if selective:
@@ -519,6 +543,7 @@ def encrypted_pull(request: Request, response: Response, device_id: UUID,
     response.headers['Cache-Control'] = 'no-store'
     response.headers.add_vary_header('Accept')
     response.headers.add_vary_header('X-Worta-Selective')
+    response.headers.add_vary_header('X-Worta-Game-Reader')
     response.headers.add_vary_header('X-Worta-Sync-Profile')
     page = V3EncryptedSyncPullResponse(items=_v3_pull_items(rows, current.user.id), next_cursor=next_cursor, has_more=has_more)
     if selective:
@@ -582,8 +607,11 @@ def recovery_history(request: Request, response: Response,
 
     def state():
         row = session.execute(select(SyncUserState.current_sequence, SyncUserState.writer_transport_version,
-                                     SyncUserState.cutover_epoch, SyncUserState.document_delta_v1_required)
+                                     SyncUserState.cutover_epoch, SyncUserState.document_delta_v1_required,
+                                     SyncUserState.activity_required)
                               .where(SyncUserState.user_id == current.user.id)).one_or_none()
+        if row is not None and row.activity_required and not _accepts_activity(request):
+            raise _error(SyncProtocolError('game_reader_required', 'This history requires an activity reader.', 409))
         if row is not None and row.document_delta_v1_required and not _accepts_document_delta(request):
             raise _error(SyncProtocolError('document_delta_reader_required',
                                            'This history requires a document delta reader.'))
@@ -643,6 +671,7 @@ def recovery_history(request: Request, response: Response,
     response.headers.add_vary_header(_RECOVERY_CHALLENGE)
     response.headers.add_vary_header(_RECOVERY_STATE)
     response.headers.add_vary_header('X-Worta-Selective')
+    response.headers.add_vary_header('X-Worta-Game-Reader')
     response.headers.add_vary_header('X-Worta-Sync-Profile')
     return {'state': snapshot, 'page': page} if snapshot is not None else page
 
@@ -654,7 +683,7 @@ def ack(request: V3EncryptedSyncAckRequest, http_request: Request,
     try:
         profile = read_profile(http_request)
         SyncService().ack(session, current.user.id, request.device_id, request.cursor, transport_version=3,
-                          accepts_delta=_accepts_document_delta(http_request), selective=profile == BASELINE_PROFILE)
+                          accepts_delta=_accepts_document_delta(http_request), accepts_activity=_accepts_activity(http_request), selective=profile == BASELINE_PROFILE)
     except SyncProtocolError as error:
         raise _error(error) from None
 
@@ -674,7 +703,7 @@ async def account_push(http_request: Request,
     web_game = None
     catalog_snapshot = None
     if native_game_version is not None:
-        if native_game_version not in (3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23) or any(value is not None for value in (
+        if native_game_version not in (3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24) or any(value is not None for value in (
                 catalog_version, web_game_version, expected_cursor, expected_epoch, game_parent)):
             raise _error(SyncProtocolError('game_parameters_invalid', 'Invalid Game parameters.', 422))
     elif catalog_version is not None:
@@ -699,7 +728,7 @@ async def account_push(http_request: Request,
         results, cursor = await run_in_threadpool(SyncService().push_encrypted, session,
             current.user.id, request.device_id, request.items, transport_version=3,
             format_profile=read_profile(http_request), producers=read_producers(http_request, len(request.items)),
-            accepts_delta=_accepts_document_delta(http_request), web_game=web_game, skill_event=web_game_version == 3 or native_game_version == 3,
+            accepts_delta=_accepts_document_delta(http_request), accepts_activity=_accepts_activity(http_request), web_game=web_game, skill_event=web_game_version == 3 or native_game_version == 3,
             consumable_event=web_game_version == 4 or native_game_version == 4, cabinet_event=native_game_version == 5,
             creative_surge_event=web_game_version == 6 or native_game_version == 6,
             awards_event=web_game_version == 7 or native_game_version == 7,
@@ -718,7 +747,7 @@ async def account_push(http_request: Request,
             merge_event=native_game_version == 20,
             reconcile_event=native_game_version == 21,
             auto_freeze_event=web_game_version == 22 or native_game_version == 22,
-            streak_reward_event=native_game_version == 23,
+            streak_reward_event=native_game_version == 23, activity_event=native_game_version == 24,
             catalog_snapshot=catalog_snapshot)
     except SyncProtocolError as error:
         raise _error(error) from None
@@ -817,9 +846,9 @@ def game_reader_capabilities(request: GameReaderCapabilities,
 def game_reader_gate(web_game_version: int | None = Query(default=None),
                      current: AuthenticatedUser = Depends(get_current_accepted_user),
                      session: Session = Depends(get_cloud_session)) -> ContentNoteCapabilityGate:
-    if web_game_version not in (None, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23):
+    if web_game_version not in (None, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24):
         raise _error(SyncProtocolError('web_game_parameters_invalid', 'Invalid Web Game parameters.', 422))
-    ready, missing = SyncService().game_gate(session, current.user.id, skills=web_game_version == 3, consumables=web_game_version == 4, cabinet=web_game_version == 5, creative_surge=web_game_version == 6, awards=web_game_version == 7, quests=web_game_version == 8, bank=web_game_version == 9, weekly=web_game_version == 10, sessions=web_game_version == 11, specialization=web_game_version == 12, daily=web_game_version == 13, creative=web_game_version == 14, equipment=web_game_version == 15, item_effect=web_game_version == 16, route_token=web_game_version == 17, legacy_buff=web_game_version == 18, savings=web_game_version == 19, merge=web_game_version == 20, reconcile=web_game_version == 21, auto_freeze=web_game_version == 22, streak_reward=web_game_version == 23)
+    ready, missing = SyncService().game_gate(session, current.user.id, skills=web_game_version == 3, consumables=web_game_version == 4, cabinet=web_game_version == 5, creative_surge=web_game_version == 6, awards=web_game_version == 7, quests=web_game_version == 8, bank=web_game_version == 9, weekly=web_game_version == 10, sessions=web_game_version == 11, specialization=web_game_version == 12, daily=web_game_version == 13, creative=web_game_version == 14, equipment=web_game_version == 15, item_effect=web_game_version == 16, route_token=web_game_version == 17, legacy_buff=web_game_version == 18, savings=web_game_version == 19, merge=web_game_version == 20, reconcile=web_game_version == 21, auto_freeze=web_game_version == 22, streak_reward=web_game_version == 23, activity=web_game_version == 24)
     if web_game_version == 1:
         return WebGameWriteGate(ready=ready, missing_devices=missing)
     return ContentNoteCapabilityGate(ready=ready, missing_devices=missing)
@@ -858,7 +887,7 @@ async def cover_metadata_push(http_request: Request,
             SyncService().push_encrypted, session, current.user.id, request.device_id,
             request.items, transport_version=3,
             format_profile=read_profile(http_request), producers=read_producers(http_request, len(request.items)),
-            accepts_delta=_accepts_document_delta(http_request), metadata_cover=True,
+            accepts_delta=_accepts_document_delta(http_request), accepts_activity=_accepts_activity(http_request), metadata_cover=True,
         )
     except SyncProtocolError as error:
         raise _error(error) from None

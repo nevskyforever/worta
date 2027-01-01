@@ -352,8 +352,8 @@ class BrowserReplayStorage {
     })) throw new BrowserPersistenceError('stale_authority')
     const parent = expected.rows.find(row => row.state === 'progress_proven' && row.event_id === event.header.parents[0])
     if (!parent || event.header.parents.length !== 1) throw new BrowserPersistenceError('missing_history')
-    const gate = await auth.authorized(token => encryptedSyncV3Api.webProgressWriteReady(token, this.signal))
-    if (!gate.value) throw new BrowserPersistenceError('unsupported_local_source')
+    const activityProgress = event.entries.some(fact => fact.edited_symbols !== undefined)
+    await this.verifyProgressGate(auth, activityProgress)
     const raw = await lease.use(async amk => {
       const inventory = progressPreparationInventory(expected)
       const plan = inspectPreparedProgressEvent(await prepareProgressEvent(this.scope, parent, inventory, amk, current), this.scope, inventory)
@@ -367,7 +367,13 @@ class BrowserReplayStorage {
     })
     const [queued] = await new BrowserSyncDurability(this.publicationTransaction(expected, current)).enqueue(this.scope, [raw])
     if (!queued || !current()) throw new BrowserPersistenceError('closed')
-    return this.sendProgress(auth, await this.read(), queued.item, parent.event_id, current)
+    return this.sendProgress(auth, await this.read(), queued.item, parent.event_id, current, activityProgress)
+  }
+
+  private async verifyProgressGate(auth: NormalUserAuthRuntime, activityProgress: boolean) {
+    const gate = await auth.authorized(token => encryptedSyncV3Api.webProgressWriteReady(token, this.signal))
+    if (!gate.value || activityProgress && !(await auth.authorized(token => encryptedSyncV3Api.gameReaderGate(token, 24))).value.ready)
+      throw new BrowserPersistenceError('unsupported_local_source')
   }
 
   /** Explicit retry of the same save. Never constructs a replacement event ID. */
@@ -382,7 +388,7 @@ class BrowserReplayStorage {
     const current = () => !this.signal.aborted && auth.isCurrent(context) && !!lease?.isCurrent()
     if (!lease || context.userId !== this.scope.canonicalUserId || !current()) throw new BrowserPersistenceError('closed')
     const item = unresolved[0]!, wire = JSON.parse(item.raw_body).items[0]
-    const parentId = await lease.use(async amk => {
+    const { parentId, activityProgress } = await lease.use(async amk => {
       const nonce = decodeBase64Url(wire.object.nonce), ciphertext = decodeBase64Url(wire.object.ciphertext)
       try {
         const event = await openBrowserCanonicalObject(amk, { accountId: this.scope.canonicalUserId,
@@ -391,20 +397,20 @@ class BrowserReplayStorage {
         if (event.header.device_id !== this.scope.deviceId || event.header.revision !== wire.event.revision
           || event.header.updated_at !== wire.event.updated_at || !event.selected_event_id || !matches(event))
           throw new BrowserPersistenceError('stale_authority')
-        return event.selected_event_id
+        return { parentId: event.selected_event_id, activityProgress: event.entries.some(fact => fact.edited_symbols !== undefined) }
       } finally { nonce.fill(0); ciphertext.fill(0) }
     })
     if (item.state === 'accepted') return item.event_id
-    const gate = await auth.authorized(token => encryptedSyncV3Api.webProgressWriteReady(token, this.signal))
-    if (!gate.value) throw new BrowserPersistenceError('unsupported_local_source')
-    return this.sendProgress(auth, expected, item, parentId, current, true)
+    await this.verifyProgressGate(auth, activityProgress)
+    return this.sendProgress(auth, expected, item, parentId, current, activityProgress, true)
   }
 
   private async sendProgress(auth: NormalUserAuthRuntime, staged: ReplaySnapshot, item: BrowserOutboxRecord,
-    parentId: string, current: () => boolean, unknownProducer?: true) {
+    parentId: string, current: () => boolean, activityProgress: boolean, unknownProducer?: true) {
     const manifest = staged.manifest
     if (!manifest || !current() || !replaySame(await this.read(), staged)) throw new BrowserPersistenceError('stale_authority')
-    const pin = { cursor: manifest.anchor.registry.current_cursor, epoch: manifest.anchor.transport.cutover_epoch, parentId, unknownProducer }
+    const pin = { cursor: manifest.anchor.registry.current_cursor, epoch: manifest.anchor.transport.cutover_epoch,
+      parentId, unknownProducer, ...(activityProgress ? { activityProgress: true } : {}) }
     const response = await auth.authorized(token => encryptedSyncV3Api.pushSealedProgress(token, item.event_id, item.raw_body, this.signal, pin))
       .catch(async error => {
         if (current() && error instanceof ApiError && error.status === 409

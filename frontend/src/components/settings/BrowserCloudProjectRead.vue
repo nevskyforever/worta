@@ -54,6 +54,7 @@ import { onBeforeUnmount, onMounted, ref, computed, defineAsyncComponent, watch 
 import { countTextSymbols } from '@/utils/countTextSymbols'
 import { useProgressExport } from '@/composables/useProgressExport'
 import ProgressShareMenu from '@/components/projects/ProgressShareMenu.vue'
+import { activityThreshold, displayedStreak as streakOwner } from '@/core/progress/streakPreferences'
 import ProjectOverview from '@/components/projects/ProjectOverview.vue'
 import ProgressWorkspace from '@/components/projects/ProgressWorkspace.vue'
 import StatisticsWorkspace from '@/components/projects/StatisticsWorkspace.vue'
@@ -264,6 +265,8 @@ const gameSource = computed(() => emptyGame.value ?? result.value)
 // A fresher account read may tighten permissions while this view is open.
 const blocked = computed(() => [...new Set([...(props.session.blockedGroups ?? []), ...(gameSource.value?.blockedGroups ?? [])])])
 const activityBlocked = computed(() => blocked.value.includes('activity'))
+const threshold = computed(() => !activityBlocked.value && streakEnabled.value && recovery.value?.accountGame?.global_streak.enabled !== false
+  ? activityThreshold(preferences?.snapshot.value?.values, planningDay.value) : undefined)
 const snapshotDetail = computed(() => {
   if (!props.workspace || !recovery.value) return null
   const view = activityBlocked.value ? { ...recovery.value, progress: [], games: [], accountGame: null } : recovery.value
@@ -277,8 +280,8 @@ const entity = computed(() => snapshotDetail.value?.project.stages.find(stage =>
 const displayedStreak = computed(() => {
   const project = detail.value?.project
   if (activityBlocked.value || !project || !streakEnabled.value || recovery.value?.accountGame?.global_streak.enabled === false) return null
-  const owner = selectedStage.value && !project.deadline ? entity.value : project
-  return owner?.deadline && owner.streak_enabled && owner.streak_status !== null ? owner : null
+  const owner = streakOwner(project, selectedStage.value ? entity.value : null, threshold.value)
+  return owner?.streak_status ? owner : null
 })
 const editingStage = computed(() => snapshotDetail.value?.project.stages.find(stage => stage.id === stageDraft.value?.stageId))
 const current = computed(() => activityBlocked.value ? undefined : recovery.value?.progress?.find(chain => chain.stage_id === selectedStage.value))
@@ -983,6 +986,26 @@ const cloudNotes = {
 const progressGate = ref(false)
 const progressWritable = computed(() => activityWritable.value && !paused.value && progressGate.value)
 const progressSaving = ref(false)
+const canStartStreaks = computed(() => {
+  const project = detail.value?.project
+  const read = result.value
+  return project?.status === 'активен' && !sharedProject.value && !!read?.planHead && !read.nativeBootstrap
+    && !read.game && !read.games?.length && progressWritable.value && gameWritable.value && streakEnabled.value
+    && preferences?.snapshot.value?.values.streak_mode === 'activity'
+    && (project.streak_enabled || project.stages.some(stage => stage.streak_enabled))
+})
+async function startStreakTracking() {
+  if (!canStartStreaks.value || publishing.value || progressSaving.value || gameWriteFailed.value
+    || !controller || controller.signal.aborted || !result.value) return
+  const { signal } = controller
+  publishing.value = true
+  try {
+    const updated = await props.session.startStreakTracking(result.value, signal)
+    if (!signal.aborted && props.session.status === 'unlocked') displayGame(updated)
+  } catch {
+    if (!signal.aborted) gameWriteFailed.value = true
+  } finally { publishing.value = false }
+}
 const progressSaveFailed = ref(false)
 const progressSaved = ref(false)
 const progressFeedback = ref<string | null>(null)
@@ -1057,7 +1080,7 @@ async function settleWritingDay(read: BrowserCloudProjectRead | EmptyCatalogRead
   const streak = read.game?.state.global_streak
   if (signal.aborted || !streakEnabled.value || !gameWritable.value || !(showProject.value || props.gameOnly)
     || (read.projectId !== null && !read.planHead) || !streak
-    || (!needsAutoFreeze(read, planningDay.value, gameEnabled.value) && (!gameEnabled.value || !streakLossAfter(streak, planningDay.value)))) return
+    || (!needsAutoFreeze(read, planningDay.value, gameEnabled.value, preferences?.snapshot.value?.values) && (!gameEnabled.value || !streakLossAfter(streak, planningDay.value)))) return
   const updated = await props.session.refreshGameDay(read.projectId, read.cursor, signal)
   if (signal.aborted || props.session.status !== 'unlocked') return
   displayGame(updated)
@@ -1241,13 +1264,16 @@ async function saveProgress(progress: BrowserProgressView | undefined, action: P
           const head = updated.game?.head
           if (head && previous && head.event_id !== previous) {
             for (const id of [...head.parents, head.event_id]) {
-              const reward = updated.notifications?.find(n => n.id === id && id !== previous && n.reward)
-              if (reward) notifications.success(gameHistoryMessage(reward, t, locale.formatNumber))
+              if (id === previous) continue
+              for (const notice of updated.notifications ?? []) {
+                if (notice.reward && (notice.id === id || notice.id === id + ':streak' || notice.id === id + ':goal'))
+                  notifications.success(gameHistoryMessage(notice, t, locale.formatNumber))
+              }
             }
           }
         }
         emit('updated', updated)
-        if ('total' in action && needsAutoFreeze(updated, planningDay.value, gameEnabled.value)) pendingDayChange.value = true
+        if ('total' in action && needsAutoFreeze(updated, planningDay.value, gameEnabled.value, preferences?.snapshot.value?.values)) pendingDayChange.value = true
       }
       return
     }
@@ -1342,9 +1368,16 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
       </nav>
       <p v-if="result && showTexts && !writable.document">{{ t('Для публикации документов все зарегистрированные устройства должны поддерживать синхронизацию документов.') }}</p>
       <div v-if="detail && entity" data-testid="cloud-project-metadata">
+        <div v-if="canStartStreaks">
+          <button type="button" class="nf-button nf-button--secondary" data-testid="start-streaks"
+            :disabled="publishing || progressSaving || gameWriteFailed" @click="startStreakTracking">{{ t('Начать отслеживать серии') }}</button>
+          <p v-if="gameWriteFailed" role="alert">{{ t('Не удалось сохранить изменения.') }}
+            <button type="button" class="nf-button" @click="openRecovery">{{ t('Повторить загрузку') }}</button>
+          </p>
+        </div>
         <div :data-testid="current ? 'cloud-progress-read' : undefined">
           <ProjectOverview :phone="phone && workspace" :text-disabled="blocked.includes('document') || publishing || progressSaving || entity.work_method === 'sync'"
-            @open="openResource" :displayed-streak-entity="displayedStreak"
+            @open="openResource" :activity-threshold="threshold" :displayed-streak-entity="displayedStreak"
             :displayed-streak-scope="displayedStreak?.parent_project_id ? 'stage' : 'project'" :project="detail.project" :detail-entity="entity" cloud :is-shared-project="sharedProject"
             :unknown-total="detail.unknown.includes(entity.id)">
             <nav class="project-actions" :class="{ 'project-actions--wide': workspace && !phone }" :aria-label="t('Действия проекта')">
@@ -1382,7 +1415,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
               </button>
             </nav>
           </ProjectOverview>
-          <StageWorkspace v-if="!selectedStage" cloud :project="detail.project" :streaks-enabled="!activityBlocked && streakEnabled && recovery.accountGame?.global_streak.enabled !== false" :busy="progressSaving || publishing"
+          <StageWorkspace v-if="!selectedStage" :activity-threshold="threshold" cloud :project="detail.project" :streaks-enabled="!activityBlocked && streakEnabled && recovery.accountGame?.global_streak.enabled !== false" :busy="progressSaving || publishing"
             :stage-sort="preferences?.snapshot.value?.values.frontend_stage_sort" @sort="saveStageSort"
             :allow-complete="!!result?.planHead && canEditPlan && writable.stage" @complete="changeStatus('завершен', $event.id)"
             :allow-reorder="writable.stage && !!result?.planHead && !!result.structure?.order"
@@ -1392,11 +1425,11 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
             :allow-add="writable.stage && (!result?.nativeBootstrap || !!result.structure)"
             @add="result ? editWebStage() : editStage(true)" @open="changeStage($event.id)" />
           <ProgressWorkspace v-if="progressEntity && (progressChain || !detail.unknown.includes(progressEntity.id))"
-            v-model="progressSelection" :key="entity.id" :project="detail.project"
+            v-model="progressSelection" :key="entity.id" :project="detail.project" :activity-threshold="threshold"
             :busy="progressSaving || publishing" :submitting="progressSaving && !removingProgress" :fixed-stage-id="selectedStage" :text-symbols="textSymbols" :read-only="!canWriteProgress"
             :success="progressFeedback"
             :error="progressSaveFailed ? t('Не удалось сохранить изменения.') : null"
-            @record="saveProgress(progressChain, {total: $event.new_total})"
+            @record="saveProgress(progressChain, {total: $event.new_total, edited_symbols: $event.edited_symbols})"
             @remove="progressChain && saveProgress(progressChain, { remove: $event })" />
         </div>
         <StatisticsWorkspace v-if="statistics || (!selectedStage && detail.project.stages.length)" v-model:entity-id="statsId" :statistics="statistics"
@@ -1464,12 +1497,13 @@ onBeforeUnmount(() => { disposed = true; unsubscribe(); controller?.abort(); res
       <section v-if="inlineDocument && entity" data-testid="cloud-document-read">
         <BrowserDocumentEditor ref="manuscript" :account-id="session.currentIdentity?.local_account_id" :key="selectedStage ?? projectId" :initial="inlineDocument"
           :version-id="documentVersion(stageDocuments[0]?.id)"
+          :recorded-text="stageDocuments[0] && result?.recordedDocumentText?.get(stageDocuments[0].id)"
           :entity="entity" :exists="stageDocuments.length > 0"
           :title="selectedStage ? recovery.project.name + ': ' + entity.name : entity.name"
           :persist="publish" :busy="publishing || progressSaving || !writable.document" :failed="failed || progressSaveFailed"
           :retryable="retryDocument && writable.document && session.status === 'unlocked'"
-          :recorded="progressSaved" :recordable="canWriteProgress && entity.work_method === 'app'"
-          @dirty="dirty = $event; if ($event) progressSaved = false" @back="navigate('project')" @record="saveProgress(current, {total: $event, document: true})" />
+          :track-activity="threshold !== undefined" :recorded="progressSaved" :recordable="canWriteProgress && entity.work_method === 'app'"
+          @dirty="dirty = $event; if ($event) progressSaved = false" @back="navigate('project')" @record="(total: number, editedSymbols?: number) => saveProgress(current, {total, document: true, edited_symbols: editedSymbols})" />
       </section>
       <section v-else-if="showTexts && (stageDocuments.length || panel === 'texts')" class="cloud-reader__panel" data-testid="cloud-document-list">
         <h4>{{ panel === 'texts' ? t('Тексты') : documentLabels[locale.language] }}</h4>
