@@ -1,4 +1,4 @@
-import { webHelp } from '@/content/mobileMap'
+import { withMapHelp } from '@/content/mapControls'
 import { apiRequest } from './client'
 import { currentPlatform } from '@/platform/runtime'
 import { desktopCloudEnabled } from '@/platform/desktopCloud'
@@ -30,9 +30,9 @@ export const contentApi = {
   help(language: SupportedLanguage, signal?: AbortSignal): Promise<HelpSection[]> {
     if (currentPlatform() === 'tauri') {
       if (signal?.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'))
-      return bundledHelp(language).then(desktopHelp)
+      return bundledHelp(language).then(sections => withMapHelp(desktopHelp(sections), language, false))
     }
-    if (currentPlatform() === 'web') return bundledHelp(language).then(sections => webHelp(sections, language))
+    if (currentPlatform() === 'web') return bundledHelp(language).then(sections => withMapHelp(sections, language, true))
     const params = new URLSearchParams({ language })
     return apiRequest<HelpSection[]>(`/api/content/help?${params.toString()}`, { signal })
   },

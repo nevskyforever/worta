@@ -126,6 +126,23 @@ export function createMapViewport(mind, findNode, updateFocusButton, { workspace
     mind.selectNodes([anchor]);
   }
 
+  function applyHistory(action) {
+    // History replaces the full tree. In focus mode Mind Elixir would replace
+    // just the displayed branch and keep serializing the old tree instead.
+    const branchId = mind.isFocusMode ? mind.nodeData.id : null;
+    if (branchId) mind.cancelFocus();
+    mind[action]();
+    if (!branchId) return;
+    const branch = topic(branchId);
+    if (branch?.nodeObj.parent && !branch.nodeObj.parent.parent && !branch.nodeObj.nfprogressEmptyStageMap) {
+      const selectedId = mind.currentNode?.nodeObj.id;
+      mind.focusNode(branch);
+      const selected = selectedId && topic(selectedId);
+      if (selected) select(selected);
+    }
+    updateFocusButton?.();
+  }
+
   function reveal(id) {
     pendingNavigation = false;
     stopPositioning();
@@ -196,5 +213,5 @@ export function createMapViewport(mind, findNode, updateFocusButton, { workspace
     stopPositioning();
     listeners.abort();
   }
-  return { capture, takeNavigation, restore: automatic(restore), reveal: automatic(reveal), serialize, stopPositioning, dispose };
+  return { capture, takeNavigation, restore: automatic(restore), reveal: automatic(reveal), applyHistory, serialize, stopPositioning, dispose };
 }

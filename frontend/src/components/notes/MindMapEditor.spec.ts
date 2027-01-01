@@ -355,6 +355,53 @@ it('loads the map document, controls and relative modules from one versioned dir
   } finally { wrapper.unmount() }
 })
 
+it.each([false, true])('floats node controls over the editable workspace without switching to phone layout (cloud %s)', async cloud => {
+  vi.useFakeTimers()
+  const map = mindMapFixture()
+  const persist = vi.fn()
+  const wrapper = mount(MindMapEditor, {
+    props: { map, cloud, workspace: true, persist, importXMind: vi.fn() },
+    global: { plugins: [createPinia()], stubs: { IonIcon: true, IonSpinner: true } },
+  })
+  try {
+    const frame = wrapper.get('iframe')
+    let editing = false
+    let editable = false
+    const bridge = {
+      initialize: vi.fn(), getDataString: () => JSON.stringify(map.data), takeEvents: () => '[]',
+      nodeControls: () => ({
+        editable, editing, branch: editable, note: false,
+        labels: { addChild: 'Child', addSibling: 'Sibling', addParent: 'Parent', removeNode: 'Remove' },
+      }),
+      nodeAction: vi.fn((action: string) => { editing = action === 'edit' }),
+    }
+    Object.defineProperty(frame.element, 'contentWindow', { configurable: true, value: {
+      nfprogressMindMap: bridge, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    } })
+    await frame.trigger('load')
+    const panel = wrapper.get('.node-controls--floating')
+    expect(panel.findAll('button')).toHaveLength(7)
+    expect(panel.get('.remove').attributes('disabled')).toBeDefined()
+    editable = true
+    await vi.advanceTimersByTimeAsync(150)
+    expect(panel.get('.child').attributes('aria-label')).toBe('Child')
+    const actions = ['edit', 'done', 'child', 'sibling', 'parent', 'undo', 'redo', 'remove']
+    for (const action of actions) {
+      await panel.get('.' + action).trigger('click')
+      expect(wrapper.find('.editing-node, .mobile-map').exists()).toBe(false)
+      expect(wrapper.get('iframe').element).toBe(frame.element)
+    }
+    expect(bridge.nodeAction.mock.calls.flat()).toEqual(actions)
+    await wrapper.setProps({ workspace: false })
+    expect(wrapper.find('.node-controls').exists()).toBe(false)
+    await wrapper.setProps({ workspace: true, secureReadOnly: true })
+    expect(wrapper.find('.node-controls').exists()).toBe(false)
+    await wrapper.setProps({ secureReadOnly: false, map: { ...map, read_only: true } })
+    expect(wrapper.find('.node-controls').exists()).toBe(false)
+    expect(persist).not.toHaveBeenCalled()
+  } finally { wrapper.unmount(); vi.useRealTimers() }
+})
+
 it('keeps mobile status at the top and fits node editing to the visible keyboard viewport', async () => {
   vi.useFakeTimers()
   const visual = Object.assign(new EventTarget(), { height: 410, offsetTop: 16 })
@@ -380,6 +427,7 @@ it('keeps mobile status at the top and fits node editing to the visible keyboard
     } })
     await frame.trigger('load')
     expect(wrapper.get('.mindmap-editor__status').text()).toContain('несохранённые')
+    expect(wrapper.find('.node-controls--floating').exists()).toBe(false)
     expect(wrapper.get('.node-controls .remove').attributes('disabled')).toBeDefined()
     // A double tap inside the iframe opens the keyboard without a toolbar click.
     editing = true

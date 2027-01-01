@@ -631,7 +631,8 @@ button.notes-back-link { background: transparent; border: 0; font-size: inherit;
   --map-shadow: 0 2px 12px rgb(0 0 0 / 12%), 0 0 0 1px rgb(0 0 0 / 6%);
   --map-left: max(var(--map-gap), env(safe-area-inset-left));
   --map-right: max(var(--map-gap), env(safe-area-inset-right));
-  --map-bottom: max(var(--map-gap), env(safe-area-inset-bottom));
+  --map-edge-bottom: max(var(--map-gap), env(safe-area-inset-bottom));
+  --map-bottom: var(--map-edge-bottom);
   position: relative;
   isolation: isolate;
   display: grid;
@@ -647,6 +648,13 @@ button.notes-back-link { background: transparent; border: 0; font-size: inherit;
 }
 
 .notes-workspace--map .mindmap-panel { display: contents; }
+
+/* The iframe receives the same bottom padding for its zoom controls and menus. */
+@media (max-width: 69.99rem) {
+  .notes-workspace--map:has(.node-controls--floating) {
+    --map-bottom: calc(var(--map-edge-bottom) + 3.75rem);
+  }
+}
 
 .notes-workspace--map .notes-navigation {
   display: flex;

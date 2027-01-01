@@ -1039,7 +1039,7 @@ function displayTheme({ type, colors }) {
   return { ...base, cssVar };
 }
 
-// Keep touch actions on the same mutation paths as keyboard and context menu.
+// The floating and mobile panels use the same commands as the context menu.
 function nodeControls() {
   const selected = mind.currentNodes || [];
   const topic = selected.length === 1 ? selected[0] : null;
@@ -1062,11 +1062,18 @@ function nodeAction(action) {
   if (state.editing) {
     finishActiveEdit();
     // An unchanged label does not emit finishEdit. Reconcile the dirty status too.
-    if (action === 'done') return persistMap(false);
+    if (action === 'done') {
+      mind.container.focus({ preventScroll: true });
+      return persistMap(false);
+    }
   }
   if (action === 'undo' || action === 'redo') {
-    mind[action]();
-    scheduleSave();
+    const previousTree = mind.nodeData;
+    if (viewport) viewport.applyHistory(action);
+    else mind[action]();
+    mind.container.focus({ preventScroll: true });
+    // Mind Elixir replaces the tree only when a history entry exists.
+    if (mind.nodeData !== previousTree) scheduleSave();
     return;
   }
   if (!state.editable) return;
@@ -1077,8 +1084,8 @@ function nodeAction(action) {
     if (action === 'parent' && !state.note) mind.insertParent();
     if (action === 'remove') mind.removeNodes([...mind.currentNodes]);
   }
-  // Focus within the tap gesture so mobile browsers can open the keyboard.
-  document.querySelector('#input-box')?.focus({ preventScroll: true });
+  // Keep the keyboard on the new label or return shortcuts to the canvas.
+  (document.querySelector('#input-box') || mind.container).focus({ preventScroll: true });
 }
 
 function revealInput() {

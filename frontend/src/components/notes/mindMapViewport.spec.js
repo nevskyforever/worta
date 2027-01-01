@@ -246,8 +246,8 @@ it('closes map search with Escape and keeps the embedded preview independent', (
   expect(document.documentElement.classList.contains('map-workspace')).toBe(false)
 })
 
-it('edits and extends the selected branch with touch commands and can undo deletion', () => {
-  initialize()
+it('edits and extends the selected branch with panel commands and can undo deletion', () => {
+  initialize(false, true)
   bridge.focusNode('other')
   expect(bridge.nodeControls()).toMatchObject({ editable: true, branch: true })
   bridge.nodeAction('edit')
@@ -285,7 +285,42 @@ it('edits and extends the selected branch with touch commands and can undo delet
   expect(JSON.parse(bridge.takeEvents()).some(event => event.type === 'save')).toBe(true)
 })
 
-it('protects the root, read-only maps and locked branches from touch mutations', () => {
+it('does not mark a freshly opened map dirty when the panel history is empty', () => {
+  const initial = initialize(false, true)
+  bridge.nodeAction('undo')
+  bridge.nodeAction('redo')
+  expect(JSON.parse(bridge.takeEvents())).toEqual([])
+  expect(bridge.getDataString(false)).toBe(initial)
+})
+
+it('persists undo and redo from the floating panel while viewing a single branch', () => {
+  initialize(false, true)
+  bridge.focusNode('other')
+  document.querySelector('#focusBranch').click()
+  bridge.focusNode('other')
+  expect(bridge.getViewport().branchId).toBe('other')
+  bridge.nodeAction('edit')
+  const box = document.querySelector('#input-box')
+  box.tabIndex = 0
+  box.focus()
+  box.innerText = 'Renamed'
+  bridge.nodeAction('done')
+  const topic = () => JSON.parse(bridge.getDataString(false)).nodeData.children[1].topic
+  expect(topic()).toBe('Renamed')
+  expect(document.activeElement).toBe(document.querySelector('.map-container'))
+  bridge.takeEvents()
+  bridge.nodeAction('undo')
+  expect(topic()).toBe('Other')
+  expect(JSON.parse(bridge.takeEvents())).toContainEqual({ type: 'changed' })
+  expect(bridge.getViewport().branchId).toBe('other')
+  bridge.nodeAction('redo')
+  expect(topic()).toBe('Renamed')
+  expect(JSON.parse(bridge.takeEvents())).toContainEqual({ type: 'changed' })
+  expect(bridge.getViewport().branchId).toBe('other')
+  expect(document.activeElement).toBe(document.querySelector('.map-container'))
+})
+
+it('protects the root, read-only maps and locked branches from panel mutations', () => {
   const initial = initialize(true)
   bridge.focusNode('other')
   for (const action of ['child', 'edit', 'sibling', 'remove']) bridge.nodeAction(action)

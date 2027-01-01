@@ -6,7 +6,7 @@ import {
   locateOutline, returnDownForwardOutline, returnUpBackOutline, saveOutline, trashOutline,
 } from 'ionicons/icons'
 
-import { nodeLabels } from '@/content/mobileMap'
+import { nodeLabels } from '@/content/mapControls'
 import { apiErrorMessage } from '@/api/client'
 import { useMapViewport } from '@/cloud/workPositions'
 import { isMapViewport, type MapViewport } from '@/search/mapViewport'
@@ -135,7 +135,9 @@ function initialPayload(): MindMapInitialization {
 }
 
 const controls = ref<NodeControls>()
-const editing = computed(() => props.mobile && !props.map.read_only && controls.value?.editing)
+const editableWorkspace = computed(() => props.workspace && !props.map.read_only && !props.secureReadOnly)
+const showNodeControls = computed(() => editableWorkspace.value && !!controls.value)
+const editing = computed(() => props.mobile && showNodeControls.value && controls.value?.editing)
 const keyboardStyle = ref<Record<string, string>>({})
 let layoutFrame = 0
 
@@ -152,7 +154,7 @@ function updateKeyboard() {
   layoutFrame = requestAnimationFrame(() => mindMapBridge(frame.value)?.revealInput())
 }
 
-watch([editing, () => props.mobile], () => {
+watch([editing, () => props.mobile, showNodeControls], () => {
   syncInsets()
   updateKeyboard()
 }, { flush: 'post' })
@@ -173,6 +175,7 @@ const nodeButtons = computed(() => {
 })
 
 function runAction(action: NodeAction) {
+  if (!showNodeControls.value) return
   mindMapBridge(frame.value)?.nodeAction(action)
   pollEvents()
   updateKeyboard()
@@ -257,7 +260,7 @@ function pollEvents(closing = false): void {
   let payload: string
   try {
     payload = bridge.takeEvents()
-    if (props.mobile && !props.map.read_only && bridge.nodeControls) {
+    if (editableWorkspace.value && bridge.nodeControls) {
       const next = bridge.nodeControls()
       const current = controls.value
       if (!current || current.editing !== next.editing || current.editable !== next.editable
@@ -608,7 +611,8 @@ defineExpose({ dismissInfo, focusNode, updateNodeNote, removeNodeNote, saveNow, 
       referrerpolicy="no-referrer"
       @load="iframeLoaded"
     />
-    <div v-if="mobile && !map.read_only && controls" class="node-controls" role="group" :aria-label="t('Редактор карты')">
+    <div v-if="showNodeControls" class="node-controls" :class="{ 'node-controls--floating': !mobile }"
+      role="group" :aria-label="t('Редактор карты')">
       <button v-for="[action, icon, label, enabled] in nodeButtons" :key="action"
         type="button" :class="action" :title="label" :aria-label="label" :disabled="!enabled"
         @pointerdown.prevent @mousedown.prevent @click="runAction(action)">
@@ -903,4 +907,62 @@ defineExpose({ dismissInfo, focusNode, updateNodeNote, removeNodeNote, saveNow, 
 .node-controls .remove { color: var(--nf-color-danger); }
 .node-controls .done { background: var(--nf-color-primary-soft); border-radius: .6rem; }
 .node-controls button:disabled { opacity: .35; }
+
+.node-controls--floating {
+  inset-inline: auto;
+  left: 50%;
+  bottom: var(--map-edge-bottom);
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(32rem, calc(100% - var(--map-left) - var(--map-right)));
+  padding: .25rem;
+  gap: .125rem;
+  border: none;
+  border-radius: var(--nf-radius-lg);
+  background: var(--nf-color-surface-raised);
+  box-shadow: var(--map-shadow);
+}
+.node-controls--floating button {
+  flex: 1 0 auto;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  padding: .25rem .4rem;
+  border: none;
+  border-radius: var(--nf-radius-md);
+  cursor: pointer;
+  font-size: 1.125rem;
+}
+.node-controls--floating span { font-size: .7rem; }
+.node-controls--floating button:disabled { cursor: default; }
+.node-controls--floating button:enabled:hover,
+.node-controls--floating button:focus-visible {
+  background: var(--nf-color-primary-soft);
+}
+.node-controls--floating button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+.node-controls--floating .remove:enabled:hover {
+  background: color-mix(in srgb, var(--nf-color-danger) 12%, transparent);
+}
+.node-controls--floating :is(.undo, .remove) {
+  position: relative;
+  margin-left: .5rem;
+}
+.node-controls--floating :is(.undo, .remove)::before {
+  content: '';
+  position: absolute;
+  left: -.375rem;
+  height: 60%;
+  border-left: 1px solid var(--nf-color-border);
+}
+@media (max-width: 34rem) {
+  .node-controls--floating span { display: none; }
+  .node-controls--floating button { min-width: 2.25rem; }
+}
+@media (min-width: 70rem) {
+  .mindmap-editor--workspace:has(.node-controls--floating) .mindmap-editor__status {
+    max-width: calc(50% - var(--map-left) - 17rem);
+  }
+}
 </style>
