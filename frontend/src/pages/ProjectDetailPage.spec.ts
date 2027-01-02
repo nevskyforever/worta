@@ -616,6 +616,27 @@ describe('ProjectDetailPage progress sharing', () => {
     wrapper.unmount()
   })
 
+  it('shows the shared project streak and threshold when opening its sync source', async () => {
+    routeParams.stageId = 'source-id'
+    const settings = await settingsApi.get()
+    vi.mocked(settingsApi.get).mockResolvedValue({
+      ...settings, values: { ...settings.values, streak_mode: 'activity', streak_min_symbols: 100 },
+    })
+    const source = projectFixture({
+      id: 'source-id', parent_project_id: 'project-id', work_method: 'sync', infinite: true, streak_enabled: false,
+    })
+    vi.mocked(projectsApi.get).mockResolvedValue(projectFixture({
+      id: 'project-id', name: 'Общий проект', infinite: true, stages_enabled: true, stages: [source],
+      activity_today: 120, shared_activity_streak: true, streak_enabled: true, streak_length: 1, streak_status: 'Start',
+    }))
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    expect(wrapper.get('.activity-today').text()).toContain('120 / 100')
+    expect(wrapper.get('.activity-today').text()).toContain('Общий проект')
+    expect(wrapper.get('.detail-streak--entity').attributes('aria-label')).toContain('Стрик проекта')
+    wrapper.unmount()
+  })
+
   it('synchronizes the selected shared-project source directly', async () => {
     routeParams.stageId = 'source-id'
     const source = projectFixture({ id: 'source-id', parent_project_id: 'project-id', work_method: 'sync' })

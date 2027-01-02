@@ -30,6 +30,14 @@ pub(crate) fn has_own_plan(entity: &Value) -> bool {
         && (deadline(entity).is_some() || number(entity, "personal_goal") > 0.0)
 }
 
+// Desktop creates the built-in project's sources with their own streaks off.
+// Only the standalone project can own their combined daily activity.
+fn shared_activity_streak(project: &Value) -> bool {
+    project["name"] == "Общий проект"
+        && project["infinite"] == true
+        && project["streak_enabled"] != false
+}
+
 fn calendar_source(entity: &Value, parent: Option<&Value>) -> bool {
     if entity["streak_enabled"] == false
         || parent.is_some_and(|p| {
@@ -396,7 +404,8 @@ impl<'a> ProjectView<'a> {
         };
         let mut fields = &self.state["project_game_state"][&key];
         let display;
-        let added = if let Some(account) = self.bindings.get(project_id) {
+        let account = self.bindings.get(project_id);
+        let added = if let Some(account) = account {
             // The portable plan has a deadline and a rate, but no anchor. An
             // old standalone anchor can belong to a different plan or device.
             let symbols = entries
@@ -428,6 +437,9 @@ impl<'a> ProjectView<'a> {
         } else {
             sum_in_unit(entries, unit)
         };
+        if stage_id.is_none() && shared_activity_streak(entity) {
+            entity["shared_activity_streak"] = json!(account.is_none());
+        }
         entity["activity_today"] = json!(activity);
         project_parent(entity, self.day.date, added, stages);
         overlay_streak(entity, fields, self.day.date);
@@ -567,8 +579,7 @@ fn record(
     delta: f64,
 ) -> Result<Vec<crate::game::ProgressReward>, String> {
     let mut rewards = Vec::new();
-    // The parent without a deadline only displays the aggregate stage plan.
-    // It has no independent streak or plan anchor.
+    // An aggregate of stage plans is not a plan anchor for the parent.
     if stage_id.is_none() || has_own_plan(project) {
         store_plan(db, "projects", project_id, project)?;
     }
@@ -605,8 +616,10 @@ fn record(
     let mut global = global_fields(&state);
     // Exactly one owner can advance for an entry, including activity-only
     // actions. A project's cumulative target combines all of its stages.
+    let project_owns_streak = (has_own_plan(project) && project["streak_enabled"] != false)
+        || (threshold.is_some() && stage.is_some() && shared_activity_streak(project));
     let (key, entity) = match stage_id {
-        Some(id) if !has_own_plan(project) || project["streak_enabled"] == false => (
+        Some(id) if !project_owns_streak => (
             format!("stage:{project_id}:{id}"),
             stage.ok_or("progress_scope_mismatch")?,
         ),

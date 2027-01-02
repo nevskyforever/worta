@@ -3892,6 +3892,48 @@ mod tests {
     }
 
     #[test]
+    fn shared_project_sync_starts_one_streak_for_a_source_without_its_own_streak() {
+        use serde_json::json;
+        let root = tempfile::tempdir().unwrap();
+        crate::with_test_sqlite_root(root.path(), || -> Result<(), String> {
+            let (db, _) = open()?;
+            crate::initialize_fresh_desktop_database(&db, root.path())?;
+            let source = json!({"id":"s","name":"Source","status":"активен","unit":"symbols",
+                "infinite":true,"total":0,"work_method":"sync","streak_enabled":false});
+            let project = json!({"id":"p","name":"Общий проект","status":"активен","unit":"symbols",
+                "infinite":true,"total":0,"streak_enabled":true,"stages_enabled":true,"stages":[source]});
+            db.execute("INSERT INTO projects(id,name,infinite,unit,status,payload_json)
+                VALUES('p','Общий проект',1,'symbols','активен',?1)", [project.to_string()]).unwrap();
+            db.execute("INSERT INTO stages(id,project_id,name,infinite,unit,status,payload_json)
+                VALUES('s','p','Source',1,'symbols','активен',?1)", [source.to_string()]).unwrap();
+            db.execute_batch(r#"INSERT INTO project_order VALUES('p',0);
+                INSERT INTO stage_order(stage_id,project_id,position) VALUES('s','p',0);
+                INSERT INTO settings(key,value_json) VALUES('global_streak','true'),('game_mode','true'),
+                    ('streak_mode','"activity"'),('streak_min_symbols','100');"#).unwrap();
+            let path = root.path().join("Source.docx");
+            let content = json!({"type":"doc","content":[{"type":"paragraph","content":[
+                {"type":"text","text":"а".repeat(120)}]}]});
+            fs::write(&path, build_docx(&content).unwrap()).unwrap();
+            configure_sync(SyncConfigureCommand {
+                project_id: "p".into(),
+                stage_id: Some("s".into()),
+                sync_type: "word".into(),
+                path: path.to_string_lossy().into_owned(),
+                item_id: None,
+            })?;
+            let sync = || run_sync(SyncScopeCommand { project_id:"p".into(),stage_id:Some("s".into()) });
+            let result = sync()?.progress.unwrap();
+            assert_eq!(result["entry"]["added_symbols"], 120.0);
+            assert_eq!(result["project"]["activity_today"], 120.0);
+            assert_eq!(result["project"]["shared_activity_streak"], true);
+            assert_eq!(result["project"]["streak_length"], 1);
+            assert_eq!(result["project"]["stages"][0]["streak_status"], "Off");
+            assert!(!sync()?.changed);
+            Ok(())
+        }).unwrap();
+    }
+
+    #[test]
     fn word_equal_length_replacement_starts_a_streak_without_text_rewards() {
         use serde_json::json;
         let root = tempfile::tempdir().unwrap();

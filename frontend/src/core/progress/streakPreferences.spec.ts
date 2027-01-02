@@ -19,6 +19,23 @@ describe('local streak preferences', () => {
     expect(scheduleStreakChange(third, { game_mode: false }, day)).toEqual({ game_mode: false })
   })
 
+  it('shows a single local shared streak on both the project and its source after the writing day changes', () => {
+    const source = projectFixture({ id: 's', infinite: true, deadline: null, personal_goal: 0, streak_enabled: false })
+    const project = projectFixture({
+      name: 'Общий проект', infinite: true, deadline: null, personal_goal: 0, stages_enabled: true,
+      stages: [source], streak_enabled: true, shared_activity_streak: true,
+    })
+    const prefs = scheduleStreakChange({}, { streak_mode: 'activity', streak_min_symbols: 100 }, '2027-01-01')
+    const threshold = (at: Date) => activityThreshold(prefs, writingDayIsoDate('06:00:00', at))
+    expect(displayedStreak(project, source, threshold(new Date(2027, 0, 2, 3, 49)))).toBeNull()
+    const minimum = threshold(new Date(2027, 0, 2, 6))
+    expect(minimum).toBe(100)
+    expect(displayedStreak(project, null, minimum)).toBe(project)
+    expect(displayedStreak(project, source, minimum)).toBe(project)
+    expect(displayedStreak({ ...project, streak_enabled: false }, source, minimum)).toBeNull()
+    expect(displayedStreak({ ...project, shared_activity_streak: undefined }, source, minimum)).toBeNull()
+  })
+
   it('uses the parent with its own tracked plan and otherwise the selected stage', () => {
     const stage = projectFixture({ id: 's', deadline: null, personal_goal: 0, infinite: true })
     const parent = projectFixture({ stages: [stage], stages_enabled: true })

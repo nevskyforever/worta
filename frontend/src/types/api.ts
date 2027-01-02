@@ -48,6 +48,7 @@ export interface Project {
   plan_daily_goal: number | null
   added_today: number
   activity_today?: number
+  shared_activity_streak?: boolean
   remaining: number | null
   streak_enabled: boolean
   streak_status: string | null

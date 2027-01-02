@@ -181,8 +181,7 @@ pub(crate) fn refresh_freezes(
     let mut left = count;
     let mut paid = HashSet::new();
     let mut changed = false;
-    // A project with its own plan owns the series. Otherwise each active
-    // stage has its own series; they share a single expense per project/day.
+    // Independent stage streaks share a single expense per project/day.
     let mut query = db
         .prepare(
             "SELECT p.id,NULL,json_remove(p.payload_json,'$.stages','$.progress_entries'),NULL
@@ -219,15 +218,28 @@ pub(crate) fn refresh_freezes(
             .map(serde_json::from_str::<Value>)
             .transpose()
             .map_err(|e| e.to_string())?;
-        if !calendar_source(&entity, parent.as_ref()) {
-            continue;
-        }
         let fields = &state["project_game_state"][&key];
         let history = fields.get("streaks").unwrap_or(&entity["streaks"]);
         let Some(last) = streak_summary(Some(history)).0 else {
             continue;
         };
         if fields["streak_status"] == "Off" || today - last > MAX_GAP {
+            continue;
+        }
+        // Resolve ownership on the first day to settle, even if the user
+        // has since switched back to goal mode.
+        let shared = shared_activity_streak(parent.as_ref().unwrap_or(&entity))
+            && crate::streak_preferences::threshold(
+                &preferences,
+                &date_from_days((last + 1).min(today)),
+            )
+            .is_some();
+        let owns_streak = if shared {
+            stage.is_none()
+        } else {
+            calendar_source(&entity, parent.as_ref())
+        };
+        if !owns_streak {
             continue;
         }
         let Some(end) = calendar_end(&entity, &preferences, last, today) else {
@@ -400,6 +412,76 @@ mod tests {
                 length
             );
         }
+    }
+
+    #[test]
+    fn shared_project_counts_its_sources_once_from_the_first_activity_day() {
+        let (db, mut state) = fixture(1);
+        state["global_streak"] = json!({});
+        db.execute_batch(
+            r#"
+            INSERT INTO settings VALUES ('streak_mode','"activity"'),('streak_min_symbols','100'),
+                ('streak_change_day','"2027-01-01"'),('streak_previous_threshold','0');
+            CREATE TABLE game_state(id INTEGER,payload_json TEXT,updated_at TEXT);
+        "#,
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO game_state VALUES(1,?1,NULL)",
+            [state.to_string()],
+        )
+        .unwrap();
+        let source = |id: &str| {
+            json!({"id":id,"status":"активен","unit":"symbols",
+            "infinite":true,"work_method":"sync","streak_enabled":false,"progress_entries":[]})
+        };
+        let mut project = json!({"id":"p","name":"Общий проект","status":"активен","unit":"symbols",
+            "infinite":true,"streak_enabled":true,"auto_freeze":true,"stages_enabled":true,
+            "stages":[source("s")]});
+        let write = |project: &mut Value, index: usize, day: &str, delta: i64| {
+            let stage = &mut project["stages"][index];
+            stage["progress_entries"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"writing_day":day,"added_symbols":delta}));
+            let id = stage["id"].as_str().unwrap().to_owned();
+            db.execute(
+                "UPDATE projects SET infinite=1,payload_json=?1",
+                [project.to_string()],
+            )
+            .unwrap();
+            record_from_storage(&db, "p", Some(&id), day, day, delta as f64).unwrap()
+        };
+        assert!(write(&mut project, 0, "2027-01-01", 120).is_empty());
+        let mut ordinary = project.clone();
+        ordinary["name"] = json!("Book");
+        assert!(write(&mut ordinary, 0, "2027-01-02", 120).is_empty());
+        let mut disabled = project.clone();
+        disabled["streak_enabled"] = json!(false);
+        assert!(write(&mut disabled, 0, "2027-01-02", 120).is_empty());
+        assert!(write(&mut project, 0, "2027-01-02", 99).is_empty());
+        assert_eq!(game_state(&db).unwrap(), state);
+        let rewards = write(&mut project, 0, "2027-01-02", 1);
+        assert_eq!(
+            rewards.iter().map(|reward| reward.kind).collect::<Vec<_>>(),
+            vec!["local_streak_started", "global_streak_started"]
+        );
+        assert!(write(&mut project, 0, "2027-01-02", 100).is_empty());
+        project["stages"].as_array_mut().unwrap().push(source("t"));
+        assert!(write(&mut project, 0, "2027-01-03", 60).is_empty());
+        assert_eq!(write(&mut project, 1, "2027-01-03", -40).len(), 2);
+        let mut after = game_state(&db).unwrap();
+        assert_eq!(after["project_game_state"].as_object().unwrap().len(), 1);
+        let local = &after["project_game_state"]["project:p"]["streaks"];
+        assert_eq!(local[0]["value"], "2027-01-02");
+        assert_eq!(local[1]["value"], "2027-01-03");
+        assert_eq!(&after["global_streak"]["global_streaks"], local);
+        assert!(refresh_freezes(&db, &mut after, "2027-01-05").unwrap());
+        assert_eq!(
+            after["project_game_state"]["project:p"]["streaks"][2],
+            "freeze"
+        );
+        assert_eq!(freeze_count(&after["gamer"]), 0);
     }
 
     #[test]

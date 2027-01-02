@@ -30,13 +30,13 @@ export function scheduleStreakChange(previous: SettingsValues, patch: SettingsVa
   }
 }
 
-type StreakOwner = Pick<Project, 'streak_enabled' | 'infinite' | 'deadline' | 'personal_goal'>
+type StreakOwner = Pick<Project, 'streak_enabled' | 'infinite' | 'deadline' | 'personal_goal' | 'shared_activity_streak'>
 
-// A project with its own tracked plan takes precedence over its stages.
-// Otherwise a stage owns its own streak, even without a deadline in activity mode.
+// Only the standalone shared project pools source activity without a plan.
 export function showProjectStreak(owner: StreakOwner, stageCount: number, threshold?: number): boolean {
   const ownPlan = !owner.infinite && (!!owner.deadline || owner.personal_goal > 0)
-  return owner.streak_enabled && (ownPlan || threshold !== undefined && !stageCount)
+  const tracksActivity = threshold !== undefined && (!stageCount || owner.shared_activity_streak === true)
+  return owner.streak_enabled && (ownPlan || tracksActivity)
 }
 
 export function displayedStreak(project: Project, stage?: Project | null, threshold?: number): Project | null {
