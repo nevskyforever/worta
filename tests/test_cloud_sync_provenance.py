@@ -206,7 +206,7 @@ def test_upgrade_preserves_legacy_bytes_and_downgrade_refuses_metadata_loss(reco
         with pytest.raises(RuntimeError, match=f'sync provenance or format requirements in {table}'):
             command.downgrade(config, PREVIOUS)
         with engine.begin() as db:
-            assert db.scalar(text('SELECT version_num FROM alembic_version')) == 'activity_streaks'
+            assert db.scalar(text('SELECT version_num FROM alembic_version')) == 'local_streak_events'
             assert db.execute(text(f'SELECT * FROM {table}')).one() == (*original[table], '6.2.0', 1)
             db.execute(text(f'UPDATE {table} SET format_profile=NULL, producer_app_version=NULL'))
     command.downgrade(config, PREVIOUS)

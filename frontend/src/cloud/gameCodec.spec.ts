@@ -7,6 +7,43 @@ import { decryptAccountObject, encryptAccountObject } from '@/crypto/accountObje
 
 const examples = fixture.examples.map(v => ({ ...v, event: v.event as GameEvent }))
 describe('Game codec cross-language contract', () => {
+  it('accepts a local activity day only as a native v25 account action without project data', () => {
+    const header = examples.find(item => item.name === 'linked-reward')!.event.header
+    if (header.scope !== 'account') throw Error('fixture')
+    const action = { kind: 'local_activity_day' as const, writing_day: '2026-10-02', utc_offset_minutes: 0, rewards_enabled: true }
+    const event = { version: 25 as const, header, action }
+    expect(unframeGameEvent(frameGameEvent(event), 'account')).toEqual(event)
+    validateGameEvent({ ...event, action: { ...action, rewards_enabled: false, utc_offset_minutes: 840 } })
+    for (const version of [1, 2, 22, 23, 24, 26]) expect(() => validateGameEvent({ ...event, version })).toThrow()
+    for (const patch of [{ writing_day: '2026-02-29' }, { writing_day: '0000-01-01' }, { utc_offset_minutes: 841 }, { utc_offset_minutes: -841 },
+      { utc_offset_minutes: 0.1 }, { rewards_enabled: 1 }, { project_id: 'p' }, { reward: {} }])
+      expect(() => validateGameEvent({ ...event, action: { ...action, ...patch } })).toThrow()
+    for (const patch of [{ rule: 'legacy-game-v1' }, { rule: 'python-game-v1' }, { parents: [] },
+      { parents: [...header.parents, crypto.randomUUID()].sort() }])
+      expect(() => validateGameEvent({ ...event, header: { ...header, ...patch } })).toThrow()
+    const project = examples.find(item => item.name === 'progress-reward-source')!.event
+    expect(() => validateGameEvent({ ...event, header: project.header })).toThrow()
+    for (const item of examples) expect(() => validateGameEvent({ ...item.event, version: 25 })).toThrow()
+  })
+
+  it.each([
+    ['2026-12-31T09:59:59.999999Z', 840, '2026-12-31'],
+    ['2026-12-31T10:00:00.000000Z', 840, '2027-01-01'],
+    ['2024-03-01T13:59:59.999999Z', -840, '2024-02-29'],
+    ['2024-03-01T14:00:00.000000Z', -840, '2024-03-01'],
+  ] as const)('limits v25 to today or yesterday at %s with offset %i', (updated_at, utc_offset_minutes, today) => {
+    const header = examples.find(item => item.name === 'linked-reward')!.event.header
+    const validate = (days: number) => {
+      const writing_day = new Date(Date.parse(today) + days * 86_400_000).toISOString().slice(0, 10)
+      validateGameEvent({ version: 25, header: { ...header, updated_at },
+        action: { kind: 'local_activity_day', writing_day, utc_offset_minutes, rewards_enabled: false } })
+    }
+    validate(0)
+    validate(-1)
+    expect(() => validate(1)).toThrow()
+    expect(() => validate(-2)).toThrow()
+  })
+
   it('limits signed edits and the activity rule to native v24 writing proofs', () => {
     const source = examples.find(item => item.name === 'progress-reward-source')!.event
     if (source.header.scope !== 'project' || source.action.kind !== 'writing') throw Error('fixture')

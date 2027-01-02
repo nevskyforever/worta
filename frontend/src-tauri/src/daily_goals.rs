@@ -1,6 +1,8 @@
 //! Desktop writing plans and streak views. Only standalone projects settle here.
 mod cloud_calendar;
+mod shared_days;
 pub(crate) use cloud_calendar::{ready_calendar_account, settle_cloud_calendar};
+pub(crate) use shared_days::{pending_global, settle_shared_days};
 use std::collections::HashMap;
 
 use rusqlite::{params, Connection, OptionalExtension};
@@ -36,6 +38,18 @@ fn shared_activity_streak(project: &Value) -> bool {
     project["name"] == "Общий проект"
         && project["infinite"] == true
         && project["streak_enabled"] != false
+}
+
+// A pre-link overlay may still hold yesterday's series. Once the device
+// earns a newer local day, use the project's own history for reads and writes.
+fn local_overlay<'a>(entity: &Value, overlay: &'a Value) -> &'a Value {
+    if shared_activity_streak(entity)
+        && streak_summary(entity.get("streaks")).0 > streak_summary(overlay.get("streaks")).0
+    {
+        &Value::Null
+    } else {
+        overlay
+    }
 }
 
 fn calendar_source(entity: &Value, parent: Option<&Value>) -> bool {
@@ -439,6 +453,9 @@ impl<'a> ProjectView<'a> {
         };
         if stage_id.is_none() && shared_activity_streak(entity) {
             entity["shared_activity_streak"] = json!(account.is_none());
+            if account.is_none() {
+                fields = local_overlay(entity, fields);
+            }
         }
         entity["activity_today"] = json!(activity);
         project_parent(entity, self.day.date, added, stages);
@@ -638,7 +655,7 @@ fn record(
         && entity["streak_enabled"] != false
         && (goal_met || active)
     {
-        let mut fields = state["project_game_state"][&key].clone();
+        let mut fields = local_overlay(entity, &state["project_game_state"][&key]).clone();
         if fields.is_null() {
             fields = json!({});
         }
@@ -684,6 +701,15 @@ fn record(
                 ));
             }
             completed = streak_summary(fields.get("streaks")).0 == date_days(day);
+            if completed
+                && portable_account
+                && project_owns_streak
+                && shared_activity_streak(project)
+                && local_project(db, project_id)?
+            {
+                shared_days::record(db, project_id, &fields, day, now)?;
+                return Ok(rewards);
+            }
             state["project_game_state"][&key] = fields;
         }
     }

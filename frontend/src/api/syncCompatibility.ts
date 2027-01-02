@@ -74,6 +74,29 @@ export function profileHeaders(headers: Headers, selective = false): Headers {
   return headers
 }
 
+// Older servers reject the new header during CORS preflight. Remember only
+// transport support for this process. Each write still requires its own gate.
+let localStreakHeaderSupported = false
+export function confirmLocalStreakHeader() {
+  localStreakHeaderSupported = true
+}
+
+export async function historyRequest<T>(path: string, options: Parameters<typeof apiRequest>[1] & { headers: Headers }): Promise<T> {
+  const reader = 'X-Worta-Local-Streak-Reader'
+  if (localStreakHeaderSupported) options.headers.set(reader, '1')
+  try {
+    return await apiRequest<T>(path, options)
+  } catch (error) {
+    // This challenge precedes admission. Retry the identical request once,
+    // keeping sealed bytes, producer provenance and any pinned cursor intact.
+    if (!(error instanceof ApiError) || error.status !== 409 || error.code !== 'local_streak_reader_required'
+      || options.headers.has(reader)) throw error
+    confirmLocalStreakHeader()
+    options.headers.set(reader, '1')
+    return apiRequest<T>(path, options)
+  }
+}
+
 export function snapshotHeaders(headers: Headers, saving: boolean, source?: string | null): Headers {
   if (saving) {
     const producer = source === undefined ? currentVersion() : source
@@ -119,5 +142,5 @@ export async function postEncryptedBatch<T>(path: string, options: {
     checkProducers(sources, items.length)
     headers.set('X-Worta-Producers', sources.map(source => source ?? '-').join(','))
   }
-  return apiRequest<T>(path, { ...request, headers })
+  return historyRequest<T>(path, { ...request, headers })
 }

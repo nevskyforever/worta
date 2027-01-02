@@ -194,6 +194,10 @@ pub fn capture_global_freeze(
 pub(crate) enum CalendarChange<'a> {
     Loss,
     GlobalFreeze,
+    LocalActivity {
+        rewards: bool,
+        offset: i64,
+    },
     Project {
         project: &'a str,
         targets: &'a [Value],
@@ -275,6 +279,15 @@ pub(crate) fn capture_streak_change(
             action["after_count"] = json!(count - 1);
         }
         json!({"version":22,"header":game_migration::header(db,scope,None,None,&id,&parents,"native-game-v1",now)?,"action":action})
+    } else if let CalendarChange::LocalActivity {
+        rewards, offset, ..
+    } = change
+    {
+        let id =
+            game_sync::local_day_id(&scope.canonical_user_id, &scope.device_id, &parents[0], day);
+        json!({"version":25,"header":game_migration::header(db,scope,None,None,&id,&parents,"native-game-v1",now)?,
+            "action":{"kind":"local_activity_day","writing_day":day,
+                      "rewards_enabled":rewards, "utc_offset_minutes":offset}})
     } else if matches!(change, CalendarChange::GlobalFreeze) {
         if count == 0 {
             return Err("game_invalid_rule".into());
@@ -298,12 +311,22 @@ pub(crate) fn capture_streak_change(
     // Validate before retaining anything. No optimistic state can outrun replay.
     let next = game_sync::transition(
         &event,
-        &std::collections::BTreeMap::from([(parents[0].clone(), base)]),
+        &std::collections::BTreeMap::from([(parents[0].clone(), proven)]),
     )?;
     if matches!(change, CalendarChange::Project { .. }) {
         game_sync::validate_calendar_day(db, &scope.account_id, &event, true)?;
     }
     let mut out = game_projection::materialize_account(before, &next)?;
+    if matches!(change, CalendarChange::LocalActivity { .. }) {
+        let length = next["global_streak"]["history"]
+            .as_array()
+            .ok_or("invalid_game_payload")?
+            .len();
+        if let Some(bonus) = game_sync::local_day_reward(&base, &event, length)? {
+            crate::game::append_progress_notifications(&mut out, &id, &[bonus], now)
+                .map_err(|e| e.to_string())?;
+        }
+    }
     if matches!(change, CalendarChange::Loss) {
         out["gamer"]["last_health_recovery_at"] = json!({"__type__":"datetime","value":now});
         crate::game::append_loss_notifications(before, &mut out, &id, now, day)?;
@@ -932,6 +955,7 @@ pub fn capture_domain(
 mod tests {
     use super::*;
     const NOW: &str = "2026-10-04T00:00:00.000000Z";
+    mod shared_days;
     fn seed() -> (
         Connection,
         std::path::PathBuf,

@@ -75,6 +75,12 @@ fn calendar_action_id(e: &Value) -> Option<String> {
         return None;
     }
     match (e["version"].as_u64()?, a["kind"].as_str()?) {
+        (25, "local_activity_day") => Some(local_day_id(
+            user,
+            h["device_id"].as_str()?,
+            h["parents"][0].as_str()?,
+            a["writing_day"].as_str()?,
+        )),
         (2, "global_streak") => Some(loss_id(user, &a["before"])),
         (1, "freeze") if a["project_id"].is_null() => Some(stable_action_id(
             user,
@@ -93,6 +99,9 @@ fn calendar_action_id(e: &Value) -> Option<String> {
         )),
         _ => None,
     }
+}
+pub(crate) fn local_day_id(user: &str, device: &str, parent: &str, day: &str) -> String {
+    stable_action_id(user, "local_activity_day", &json!([device, parent, day]))
 }
 pub fn tips(db: &Connection, account: &str, key: &str) -> Result<Vec<String>> {
     let mut q = db.prepare("SELECT event_id FROM cloud_game_tips WHERE account_id=?1 AND owner_key=?2 ORDER BY event_id").map_err(sql)?;
@@ -585,7 +594,7 @@ fn verify_effect(e: &Value) -> Result<()> {
     let a = &e["action"];
     let h = &e["header"];
     match a["kind"].as_str() {
-        Some("auto_freeze" | "planned_day") => {
+        Some("auto_freeze" | "planned_day" | "local_activity_day") => {
             if calendar_action_id(e).as_deref() != Some(text(h, "event_id")?) {
                 return Err("game_reward_duplicate_mismatch".into());
             }
@@ -962,6 +971,92 @@ fn consume_freeze(state: &mut Value, action: &Value) -> Result<()> {
     Ok(())
 }
 
+// A local document has no portable project owner. The originating device
+// attests only the writing day. Neither a balance nor a streak length travels.
+pub(crate) fn local_day_due(streak: &Value, day: &str) -> bool {
+    streak["enabled"] == true
+        && streak["history"]
+            .as_array()
+            .and_then(|v| v.last())
+            .and_then(|row| row["day"].as_str())
+            .is_none_or(|last| last < day)
+        && streak["last_reward_day"]
+            .as_str()
+            .is_none_or(|last| last < day)
+        && streak["lost_day"].as_str().is_none_or(|loss| loss <= day)
+}
+
+pub(crate) fn local_day_reward(
+    base: &Value,
+    e: &Value,
+    length: usize,
+) -> Result<Option<crate::game::ProgressReward>> {
+    let a = &e["action"];
+    if a["rewards_enabled"] != true {
+        return Ok(None);
+    }
+    let offset = a["utc_offset_minutes"]
+        .as_i64()
+        .ok_or("invalid_game_payload")?;
+    Ok(crate::game::portable_rewards(
+        base,
+        text(&e["header"], "updated_at")?,
+        offset,
+        "global",
+        length,
+        None,
+    )?
+    .pop())
+}
+
+fn local_activity_day(state: &mut Value, e: &Value) -> Result<()> {
+    let a = &e["action"];
+    let day = text(a, "writing_day")?;
+    let streak = &mut state["global_streak"];
+    if !local_day_due(streak, day) {
+        return Err("game_invalid_rule".into());
+    }
+    let date = crate::streaks::date_days(day).ok_or("invalid_game_payload")?;
+    let history = streak["history"]
+        .as_array_mut()
+        .ok_or("invalid_game_payload")?;
+    if let Some(last) = history.last() {
+        let last = crate::streaks::date_days(text(last, "day")?).ok_or("invalid_game_payload")?;
+        if last + 1 < date {
+            if a["rewards_enabled"] == true {
+                return Err("game_invalid_rule".into()); // Requires a separate loss first.
+            }
+            history.clear();
+        }
+    }
+    let length = history.len() + 1;
+    if length > 4096 {
+        return Err("game_resource_limit".into());
+    }
+    let reward = local_day_reward(state, e, length)?;
+    let streak = &mut state["global_streak"];
+    if length == 1 {
+        streak["freezes"] = json!(0);
+    }
+    streak["history"]
+        .as_array_mut()
+        .ok_or("invalid_game_payload")?
+        .push(json!({"day":day,"frozen":false}));
+    streak["maximum"] = json!(streak["maximum"]
+        .as_u64()
+        .unwrap_or_default()
+        .max(length as u64));
+    streak["last_reward_day"] = json!(day);
+    streak["lost_day"] = Value::Null;
+    streak["lost_length"] = json!(0);
+    if let Some(reward) = reward {
+        change(state, "coins", amount(&decimal(reward.coins)?)?)?;
+        change(state, "experience", amount(&decimal(reward.experience)?)?)?;
+        apply_levels(state)?;
+    }
+    Ok(())
+}
+
 fn transition_checked(
     e: &Value,
     parents: &BTreeMap<String, Value>,
@@ -1164,6 +1259,12 @@ fn transition_checked(
                     }
                 }
                 apply_levels(&mut state)?;
+            }
+            "local_activity_day" => {
+                if source.is_some() {
+                    return Err("game_scope_mismatch".into());
+                }
+                local_activity_day(&mut state, e)?;
             }
             "auto_freeze" | "planned_day" => {
                 let day = text(a, "writing_day")?;

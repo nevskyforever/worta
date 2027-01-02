@@ -312,6 +312,36 @@ async function calendarHistory(total = 200, setup?: (genesis: AccountGameEvent, 
   return { ...history, writing }
 }
 
+it.each([true, false])('reads a native local activity day without a project action (rewards %s)', async rewards_enabled => {
+  const { initial, push, account_id, device_id } = await openCalendar()
+  const parent = initial.game!.head
+  const writing_day = '2026-10-05'
+  const event_id = await gameActionId(account_id, 'local_activity_day', [device_id, parent.event_id, writing_day])
+  const event: AccountGameEvent = {
+    version: 25,
+    header: { ...parent, rule: 'native-game-v1', event_id, entity_id: 'game:' + event_id, parents: [parent.event_id],
+      revision: parent.revision + 1, updated_at: writing_day + 'T12:30:00.000000Z' },
+    action: { kind: 'local_activity_day', writing_day, utc_offset_minutes: 180, rewards_enabled },
+  }
+  const wrong = await gameActionId(account_id, 'local_activity_day', [crypto.randomUUID(), parent.event_id, writing_day])
+  await push({ ...event, header: { ...event.header, event_id: wrong, entity_id: 'game:' + wrong } })
+  await expect(read('recovery')).rejects.toMatchObject({ code: 'unsupported_history_family' })
+  rows.pop()
+  high--
+  await push(event)
+  const registry = { current_cursor: high, projects: [{ project_id: 'project', bootstrap_id: base.header.bootstrap_id,
+    origin_device_id: device_id, state: 'active' as const, initial_event_count: 0, initial_max_server_sequence: 0 }] }
+  vi.mocked(cloudProjectsApi.listBootstraps).mockResolvedValue(registry)
+  const native = await read('recovery', undefined, crypto.randomUUID())
+  expect(native.nativeBootstrap).toBe(true)
+  expect(native.planHead).toBeUndefined()
+  expect(native.games).toEqual([])
+  expect(native.progress).toEqual([])
+  expect(native.game!.state.global_streak).toMatchObject({ history: [{ day: writing_day, frozen: false }], last_reward_day: writing_day })
+  expect(native.notifications?.map(row => row.reward)).toEqual(rewards_enabled
+    ? [{ kind: 'global_streak_started', coins: 50, experience: 0 }] : [])
+})
+
 it('proves parent activity and goal against two stage chains without inventing parent progress', async () => {
   const metadata = structuredClone(base)
   metadata.metadata!.deadline = '2026-10-14'

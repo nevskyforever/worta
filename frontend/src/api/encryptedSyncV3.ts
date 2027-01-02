@@ -1,4 +1,4 @@
-import { postEncryptedBatch, checkSelection, profileHeaders, readCompatibility, snapshotHeaders, type SyncSelection } from './syncCompatibility'
+import { postEncryptedBatch, checkSelection, confirmLocalStreakHeader, historyRequest, profileHeaders, readCompatibility, snapshotHeaders, type SyncSelection } from './syncCompatibility'
 import { decodeBase64Url, encodeBase64Url } from './base64url'
 import { apiRequest, ApiError } from './client'
 import { MAX_ENCRYPTED_SYNC_BATCH_CIPHERTEXT_BYTES, MAX_ENCRYPTED_SYNC_CIPHERTEXT_BYTES, MAX_ENCRYPTED_SYNC_WIRE_BODY_BYTES } from './encryptedSync'
@@ -148,6 +148,7 @@ function parsePush(value: unknown, expected: readonly string[]): V3PushResponse 
 export function encodeV3ProgressPush(deviceId:string,items:readonly V3MetadataPushItem[]):string{return encodeV3ProjectPush(deviceId,items,'progress')}
 export function encodeV3GamePush(deviceId:string,items:readonly V3MetadataPushItem[]):string{return encodeV3ProjectPush(deviceId,items,'project_game')}
 export interface AccountPushItem { event: Omit<AccountDescriptor,'device_id'|'server_sequence'>; object: AccountObjectEnvelope }
+type NativeGameVersion = 3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25
 export function encodeAccountPush(deviceId:string,items:readonly AccountPushItem[]):string {
   if (!UUID.test(deviceId)||!items.length||items.length>100) fail()
   const wire=items.map(({event:e,object:o})=>{
@@ -163,7 +164,7 @@ export function encodeAccountPush(deviceId:string,items:readonly AccountPushItem
 async function requestV3Pull(token: string, deviceId: string, since: number, limit: number, signal?: AbortSignal, selective = false): Promise<unknown> {
   if (!UUID.test(deviceId) || !safe(since, 0) || !safe(limit, 1) || limit > 500) fail()
   const query = new URLSearchParams({ device_id: deviceId, since: String(since), limit: String(limit), protocol_version: '3', encrypted_sync_version: '3' })
-  return apiRequest<unknown>(`/api/v3/sync/encrypted/pull?${query}`, { headers: historyHeaders(token, selective), signal, maxResponseBytes: MAX_ENCRYPTED_SYNC_WIRE_BODY_BYTES })
+  return historyRequest<unknown>(`/api/v3/sync/encrypted/pull?${query}`, { headers: historyHeaders(token, selective), signal, maxResponseBytes: MAX_ENCRYPTED_SYNC_WIRE_BODY_BYTES })
 }
 
 export const encryptedSyncV3Api = {
@@ -201,28 +202,31 @@ export const encryptedSyncV3Api = {
       specialization_events: true, daily_events: true, creative_events: true, equipment_events: true,
       item_effect_events: true, route_token_events: true, legacy_buff_events: true, savings_events: true,
     }
-    const declare = (support: typeof account & { merge_events?: true; reconcile_events?: true; auto_freeze_events?: true; streak_reward_events?: true; activity_events?: true }) =>
+    const extensions = ['merge_events', 'reconcile_events', 'auto_freeze_events', 'streak_reward_events', 'activity_events', 'local_streak_events'] as const
+    const declare = (support: typeof account & Partial<Record<typeof extensions[number], true>>) =>
       apiRequest<void>('/api/v3/sync/encrypted/game-reader-capabilities', {
         method: 'PUT', headers: headers(token), body: { device_id: deviceId, project, account: support },
       })
-    return declare({ ...account, merge_events: true, reconcile_events: true, auto_freeze_events: true, streak_reward_events: true, activity_events: true }).catch((error: unknown) => {
+    return declare({ ...account, ...Object.fromEntries(extensions.map(key => [key, true])) }).catch((error: unknown) => {
       // Only a declaration can fall back. The gate and push keep the exact version.
       if (!(error instanceof ApiError) || error.status !== 422 || error.code !== 'invalid_request') throw error
       const fields = (error.details as { detail?: { fields?: unknown } } | undefined)?.detail?.fields
-      if (!Array.isArray(fields) || fields.length > 5 || !fields.every(field => field?.type === 'extra_forbidden')) throw error
+      if (!Array.isArray(fields) || fields.length > extensions.length || !fields.every(field => field?.type === 'extra_forbidden')) throw error
       const unknownFields = new Set(fields.map(field => field.field))
       if (!fields.length || unknownFields.size !== fields.length) throw error
-      const extensions = ['merge_events', 'reconcile_events', 'auto_freeze_events', 'streak_reward_events', 'activity_events'] as const
       const unsupported = extensions.slice(-fields.length)
       if (!unsupported.every(key => unknownFields.has('body.account.' + key))) throw error
       return declare({ ...account, ...Object.fromEntries(extensions.slice(0, -fields.length).map(key => [key, true])) })
     })
   },
-  gameReaderGate:(token:string,version?:3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24):Promise<{ready:boolean;missing_devices:number}>=>apiRequest<unknown>('/api/v3/sync/encrypted/game-reader-capabilities'+(version?'?web_game_version='+version:''),{headers:headers(token)}).then(value=>{
-    if(!exact(value,['ready','missing_devices']))fail()
-    const result=value as {ready:boolean;missing_devices:number}
-    if(typeof result.ready!=='boolean'||!safe(result.missing_devices,0))fail()
-    return result
+  gameReaderGate:(token:string,version?:NativeGameVersion):Promise<{ready:boolean;missing_devices:number}>=>apiRequest<unknown>('/api/v3/sync/encrypted/game-reader-capabilities'+(version?'?web_game_version='+version:''),{headers:headers(token)}).then(value=>{
+    // Older servers can ignore query parameters. Only an explicit echo admits v25.
+    if (!exact(value, version === 25 ? ['ready', 'missing_devices', 'web_game_version'] : ['ready', 'missing_devices'])) fail()
+    const result = value as { ready: boolean; missing_devices: number; web_game_version?: number }
+    if (typeof result.ready !== 'boolean' || !safe(result.missing_devices, 0)
+      || version === 25 && (result.web_game_version !== 25 || result.ready && result.missing_devices !== 0)) fail()
+    if (version === 25) confirmLocalStreakHeader()
+    return { ready: result.ready, missing_devices: result.missing_devices }
   }),
   pushGame:(token:string,deviceId:string,items:readonly V3MetadataPushItem[],version?:24):Promise<V3PushResponse>=>postEncryptedBatch<unknown>('/api/v3/sync/encrypted/push'+(version?'?native_game_version=24':''),{method:'POST',headers:headers(token),rawBody:encodeV3GamePush(deviceId,items)}).then(value=>parsePush(value,items.map(i=>i.event.event_id))),
   async webProgressWriteReady(token: string, signal: AbortSignal): Promise<boolean> {
@@ -471,7 +475,12 @@ export const encryptedSyncV3Api = {
     const response = parsePush(raw, [item.event.event_id])
     if (response.results[0]?.server_sequence !== cursor + 1) fail()
   },
-  pushAccount:(token:string,deviceId:string,items:readonly AccountPushItem[],version?:3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24):Promise<V3PushResponse> => postEncryptedBatch<unknown>('/api/v3/sync/encrypted/account/push'+(version?'?native_game_version='+version:''),{method:'POST',headers:headers(token),rawBody:encodeAccountPush(deviceId,items)}).then(value=>parsePush(value,items.map(i=>i.event.event_id))),
+  async pushAccount(token:string, deviceId:string, items:readonly AccountPushItem[], version?:NativeGameVersion):Promise<V3PushResponse> {
+    if (version === 25 && (items.length !== 1 || items[0]!.event.entity_type !== 'account_game')) fail()
+    const result = await postEncryptedBatch<unknown>('/api/v3/sync/encrypted/account/push'+(version?'?native_game_version='+version:''),
+      {method:'POST', headers:headers(token), rawBody:encodeAccountPush(deviceId,items)})
+    return parsePush(result, items.map(i => i.event.event_id))
+  },
   readerReady: (token: string, deviceId: string, initialWebSetup?: boolean, signal?: AbortSignal): Promise<void> => {
     if (!UUID.test(deviceId)) fail()
     return apiRequest<void>('/api/v3/sync/encrypted/reader-ready', { method: 'POST', headers: headers(token), body: { device_id: deviceId, reader_transport_version: 3, initial_web_setup: initialWebSetup }, signal })
@@ -517,7 +526,7 @@ export const encryptedSyncV3Api = {
     let value: unknown
     for (let attempt = 0; ; attempt++) {
       try {
-        value = await apiRequest<unknown>(`/api/v3/recovery/encrypted/history?${query}`, { headers: historyHeaders(token, selective), signal, maxResponseBytes: MAX_ENCRYPTED_SYNC_WIRE_BODY_BYTES })
+        value = await historyRequest<unknown>(`/api/v3/recovery/encrypted/history?${query}`, { headers: historyHeaders(token, selective), signal, maxResponseBytes: MAX_ENCRYPTED_SYNC_WIRE_BODY_BYTES })
         break
       } catch (error) {
         if (!(error instanceof ApiError) || error.status !== 429 || attempt >= 5) throw error
@@ -546,6 +555,6 @@ export const encryptedSyncV3Api = {
   },
   ack: (token: string, deviceId: string, cursor: number): Promise<void> => {
     if (!UUID.test(deviceId) || !safe(cursor, 0)) fail()
-    return apiRequest<void>('/api/v3/sync/encrypted/ack', { method: 'POST', headers: historyHeaders(token), body: { protocol_version: 3, encrypted_sync_version: 3, device_id: deviceId, cursor } })
+    return historyRequest<void>('/api/v3/sync/encrypted/ack', { method: 'POST', headers: historyHeaders(token), body: { protocol_version: 3, encrypted_sync_version: 3, device_id: deviceId, cursor } })
   },
 }

@@ -1,8 +1,72 @@
 import { expect, it } from 'vitest'
 import golden from './__fixtures__/gameCodecV1.json'
-import type { ProjectGameEvent, AccountGameEvent, AccountGameBase } from './gameCodec'
+import { GAME_LIMITS, type ProjectGameEvent, type AccountGameEvent, type AccountGameBase } from './gameCodec'
+import { accountDelta, mergeGame } from './gameMerge'
 import { transitionGame, verifyProjectReward, gameOwner, gameActionId, type ProjectGameState } from './gameProjectTransition'
 const event=(name:string)=>structuredClone(golden.examples.find(e=>e.name===name)!.event)
+
+function localDay(rewards = true, day = '2026-10-02', offset = 0): AccountGameEvent {
+  const { header } = event('linked-reward') as AccountGameEvent
+  header.updated_at = day + 'T12:00:00.000000Z'
+  return { version: 25, header, action: { kind: 'local_activity_day', writing_day: day,
+    utc_offset_minutes: offset, rewards_enabled: rewards } }
+}
+
+it('credits a local writing day once at the previous level without another writing reward', () => {
+  const account = transitionGame(event('account-genesis') as AccountGameEvent) as AccountGameBase
+  account.experience = '7000.000000'
+  const after = transitionGame(localDay(), account) as AccountGameBase
+  expect(after).toEqual({ ...account, coins: '520.000000', experience: '1000.000000', level: 2, available_skill_points: 2,
+    global_streak: { ...account.global_streak, maximum: 2, last_reward_day: '2026-10-02',
+      history: [{ day: '2026-10-01', frozen: false }, { day: '2026-10-02', frozen: false }] } })
+  expect(account.global_streak.history).toHaveLength(1)
+  expect(() => transitionGame(localDay(), after)).toThrow('game_invalid_rule')
+  const empty = { ...account, global_streak: { ...account.global_streak, history: [], freezes: 1, lost_day: '2026-10-02', lost_length: 1 } }
+  expect(transitionGame(localDay(), empty)).toMatchObject({ coins: '300.000000', experience: account.experience,
+    global_streak: { history: [{ day: '2026-10-02', frozen: false }], freezes: 0, lost_day: null, lost_length: 0 } })
+})
+
+it('uses the writer clock and offset to price a local day with a legacy buff', () => {
+  const account = transitionGame(event('account-genesis') as AccountGameEvent) as AccountGameBase
+  account.legacy = { coefficients: ['1.000000', '1.000000', '0.000000'], completed: {}, receipts: {}, savings: null,
+    buffs: [['🧪⚡️ Супербустер прибыли', '2026-10-02T14:30:00', '2026-10-02T15:30:00', '10.000000', 60, '']] }
+  expect(transitionGame(localDay(), account)).toMatchObject({ coins: '270.000000' })
+  expect(transitionGame(localDay(true, '2026-10-02', 180), account)).toMatchObject({ coins: '470.000000' })
+})
+
+it('only tracking without rewards may restart after a gap and cannot reopen the same day for a payout', () => {
+  const account = transitionGame(event('account-genesis') as AccountGameEvent) as AccountGameBase
+  account.global_streak.history.push({ day: '2026-10-02', frozen: true })
+  account.global_streak.freezes = 1
+  account.global_streak.maximum = 8
+  expect(() => transitionGame(localDay(true, '2026-10-04'), account)).toThrow('game_invalid_rule')
+  const after = transitionGame(localDay(false, '2026-10-04'), account)
+  expect(after).toEqual({ ...account, global_streak: { ...account.global_streak, freezes: 0,
+    last_reward_day: '2026-10-04', history: [{ day: '2026-10-04', frozen: false }] } })
+  expect(() => transitionGame(localDay(true, '2026-10-04'), after)).toThrow('game_invalid_rule')
+})
+
+it('rejects disabled, stale and over-limit local streak claims', () => {
+  const account = transitionGame(event('account-genesis') as AccountGameEvent) as AccountGameBase
+  const full = Array.from({ length: GAME_LIMITS.days }, (_, i) => ({
+    day: new Date(Date.parse('2026-10-02') - (GAME_LIMITS.days - i) * 86_400_000).toISOString().slice(0, 10), frozen: false,
+  }))
+  for (const patch of [{ enabled: false }, { last_reward_day: '2026-10-02' }, { last_reward_day: '2026-10-03' },
+    { lost_day: '2026-10-03' }, { history: [{ day: '2026-10-02', frozen: true }] }, { history: full }]) {
+    const state = { ...account, global_streak: { ...account.global_streak, ...patch } }
+    expect(() => transitionGame(localDay(), state)).toThrow('game_invalid_rule')
+  }
+})
+
+it('archives a competing local day on merge instead of adding its coins or experience twice', () => {
+  const account = transitionGame(event('account-genesis') as AccountGameEvent) as AccountGameBase
+  const day = localDay()
+  const selected = transitionGame(day, account) as AccountGameBase
+  const merge = { changes: [accountDelta(day, account, selected)], archived: new Set<string>() }
+  expect(() => mergeGame(selected, merge, false)).toThrow('unsupported_game_history')
+  expect(mergeGame(selected, merge, true)).toEqual(selected)
+  expect(merge.archived).toEqual(new Set([day.header.event_id]))
+})
 it('credits the native marathon once when the last 100 symbols cross the target', () => {
   const account = transitionGame(event('account-genesis') as AccountGameEvent) as AccountGameBase
   account.weekly = { key:'symbols',week_start:'2026-09-28',progress:'9900.000000',writing_days:[],completed:false }

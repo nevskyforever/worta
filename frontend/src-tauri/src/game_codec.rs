@@ -742,6 +742,10 @@ pub fn validate(e: &Value) -> Result<()> {
     }
     exact(h, &keys)?;
     if !(e["version"] == 1
+        || (!project
+            && e["version"] == 25
+            && h["rule"] == "native-game-v1"
+            && e["action"]["kind"] == "local_activity_day")
         || (project
             && e["version"] == 24
             && h["rule"] == "native-game-v1"
@@ -925,6 +929,41 @@ pub fn validate(e: &Value) -> Result<()> {
         return reward(&a["reward"], true);
     }
     match (project, kind) {
+        (false, "local_activity_day") if e["version"] == 25 => {
+            exact(
+                a,
+                &[
+                    "kind",
+                    "writing_day",
+                    "rewards_enabled",
+                    "utc_offset_minutes",
+                ],
+            )?;
+            if !day(&a["writing_day"])
+                || !a["rewards_enabled"].is_boolean()
+                || !a["utc_offset_minutes"]
+                    .as_i64()
+                    .is_some_and(|n| (-840..=840).contains(&n))
+            {
+                return bad();
+            }
+            // The configured start of a writing day can move the date back
+            // by one day relative to the device's local wall clock.
+            let at = h["updated_at"].as_str().ok_or("invalid_game_payload")?;
+            let writing_day = a["writing_day"].as_str().ok_or("invalid_game_payload")?;
+            let offset = a["utc_offset_minutes"]
+                .as_i64()
+                .ok_or("invalid_game_payload")?;
+            let epoch = crate::game::iso_epoch_seconds(at).ok_or("invalid_game_payload")?;
+            let today = (epoch + offset * 60).div_euclid(86400);
+            let date = crate::streaks::date_days(writing_day).ok_or("invalid_game_payload")?;
+            if at.starts_with("0000-")
+                || writing_day.starts_with("0000-")
+                || !(0..=1).contains(&(today - date))
+            {
+                return bad();
+            }
+        }
         (true, "genesis" | "adopt_local") => {
             exact(a, &["kind", "base", "completion_claimed"])?;
             streak(&a["base"])?;

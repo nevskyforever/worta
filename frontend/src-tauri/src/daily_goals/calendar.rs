@@ -218,7 +218,7 @@ pub(crate) fn refresh_freezes(
             .map(serde_json::from_str::<Value>)
             .transpose()
             .map_err(|e| e.to_string())?;
-        let fields = &state["project_game_state"][&key];
+        let fields = local_overlay(&entity, &state["project_game_state"][&key]);
         let history = fields.get("streaks").unwrap_or(&entity["streaks"]);
         let Some(last) = streak_summary(Some(history)).0 else {
             continue;

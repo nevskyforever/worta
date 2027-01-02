@@ -669,6 +669,8 @@ export class BrowserCloudAccountSession {
   }
 
   private async commitAccountGame(current: BrowserCloudProjectRead | EmptyCatalogRead, event: AccountGameEvent, signal: AbortSignal) {
+    // Only the native writer can attest to progress in a local project.
+    if (event.version === 25) throw new BrowserCloudReadError('unsupported_history_family')
     if (current.game?.resolutionPending) throw new BrowserCloudReadError('server_changed')
     const { request, scope, lease, signal: active, check } = this.unlockedSync(signal)
     const { projectId, cursor } = current

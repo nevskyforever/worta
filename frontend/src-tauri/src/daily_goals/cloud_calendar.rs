@@ -132,7 +132,7 @@ fn last_global(state: &Value) -> Option<i64> {
     streak_summary(state["global_streak"].get("global_streaks")).0
 }
 
-fn apply(
+pub(super) fn apply(
     db: &Connection,
     state: &mut Value,
     day: i64,

@@ -94,6 +94,26 @@ describe('worta 6.2.0 compatibility profile', () => {
     }
   })
 
+  it('retries only the explicit reader challenge and preserves the exact sealed push and provenance', async () => {
+    const conflict = (code: string) => Response.json({ detail: { code } }, { status: 409 })
+    const send = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(conflict('game_reader_required'))
+      .mockResolvedValueOnce(conflict('local_streak_reader_required'))
+      .mockResolvedValueOnce(receipt(3))
+      .mockResolvedValueOnce(conflict('local_streak_reader_required'))
+    const upload = () => v3.pushMetadata('token', device, [metadata])
+    await expect(upload()).rejects.toMatchObject({ code: 'game_reader_required' })
+    await upload()
+    await expect(upload()).rejects.toMatchObject({ code: 'local_streak_reader_required' })
+    expect(send.mock.calls.map(([, request]) => new Headers(request?.headers).get('X-Worta-Local-Streak-Reader')))
+      .toEqual([null, null, '1', '1'])
+    expect(send.mock.calls[2]![0]).toBe(send.mock.calls[1]![0])
+    for (const [, request] of send.mock.calls) {
+      expect(request?.body).toBe(encodeV3MetadataPush(device, [metadata]))
+      expect(new Headers(request?.headers).get('X-Worta-Producers')).toBe(webVersion)
+    }
+  })
+
   it('preserves order, null provenance, and exact sealed bytes through Desktop and Web retries', async () => {
     const second = { ...metadata, event:{ ...metadata.event, event_id:account, entity_type:'stage' as const, entity_id:'s' } }
     const rawBody = encodeV3MetadataPush(device, [metadata,second])
@@ -165,7 +185,8 @@ describe('selective encrypted delivery', () => {
   })
 
   it('never promotes an unexplained hole to an ordinary full-history cursor', () => {
-    const { compatibility: _selection, ...legacy } = page
+    const legacy = { ...page }
+    Reflect.deleteProperty(legacy, 'compatibility')
     for (const optIn of [false, true]) {
       expect(() => parseV3Pull(legacy, 4, 4, optIn)).toThrow()
       expect(() => parseV3Pull(legacy, 5, 4, optIn)).toThrow()

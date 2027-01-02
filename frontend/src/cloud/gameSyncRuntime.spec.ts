@@ -116,13 +116,15 @@ describe('paired Game production runtime',()=>{
     expect(push.mock.calls[0]?.[3]).toBe(version)
     expect(invoke).not.toHaveBeenCalledWith('game_sync_command', expect.objectContaining({request:expect.objectContaining({action:'receipt'})}))
   })
-  it('keeps a sealed v22 parent and its successor pending on a legacy server', async () => {
+  it.each([22, 25])('keeps a sealed v%i parent and its successor pending on a legacy server', async version => {
     const { runtime, gate } = await setup()
     const second = structuredClone(fixture.examples.find(e => e.name === 'inventory-buy')!.event)
     const id = crypto.randomUUID()
-    const first = { version: 22, header: { ...second.header, event_id: id, entity_id: 'game:' + id },
-      action: { kind: 'planned_day', project_id: 'p', writing_day: '2026-10-02',
-        targets: [{ stage_id: null, project_event_id: genesis('project').header.event_id }] } }
+    const first = { version, header: { ...second.header, event_id: id, entity_id: 'game:' + id },
+      action: version === 25
+        ? { kind: 'local_activity_day', writing_day: '2026-10-02', utc_offset_minutes: 0, rewards_enabled: true }
+        : { kind: 'planned_day', project_id: 'p', writing_day: '2026-10-02',
+          targets: [{ stage_id: null, project_event_id: genesis('project').header.event_id }] } }
     second.header.parents = [first.header.event_id]
     second.header.revision++
     const rows = [
@@ -132,8 +134,8 @@ describe('paired Game production runtime',()=>{
     vi.mocked(invoke).mockImplementation(async (_, args) =>
       (args as { request: { action: string } }).request.action === 'pending' ? rows : null)
     const push = vi.spyOn(encryptedSyncV3Api, 'pushAccount')
-    gate.mockImplementation(async (_, version) => {
-      if (version === 22) throw new Error('web_game_parameters_invalid')
+    gate.mockImplementation(async (_, requested) => {
+      if (requested === version) throw new Error('web_game_parameters_invalid')
       return { ready: true, missing_devices: 0 }
     })
     await expect(runtime.uploadGame('a', DEVICE)).rejects.toThrow('web_game_parameters_invalid')
@@ -145,8 +147,33 @@ describe('paired Game production runtime',()=>{
         results: [{ event_id: event.header.event_id, server_sequence: i + 1, duplicate: false }] })
     }
     expect(await runtime.uploadGame('a', DEVICE)).toBe(2)
-    expect(push.mock.calls.map(call => call[3])).toEqual([22, undefined])
+    expect(push.mock.calls.map(call => call[3])).toEqual([version, undefined])
     expect(push.mock.calls[0]![2][0]!.object.ciphertext).toEqual(Uint8Array.of(2))
+  })
+  it('does not send a local day to a server that ignores the v25 query and reports the default gate ready', async () => {
+    const { runtime, gate } = await setup()
+    gate.mockRestore()
+    const event = { ...genesis('account'), version: 25, action: { kind: 'local_activity_day' } }
+    vi.mocked(invoke).mockResolvedValue([{ event, nonce: Array(24).fill(1), ciphertext: Array(32).fill(2) }])
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ ready: true, missing_devices: 0 }))
+    await expect(runtime.uploadGame('a', DEVICE)).rejects.toThrow('invalid_encrypted_sync_v3')
+    expect(fetch.mock.calls.map(([url]) => String(url).split('/').at(-1))).toEqual([
+      'game-reader-capabilities', 'game-reader-capabilities', 'game-reader-capabilities?web_game_version=25',
+    ])
+    expect(invoke).toHaveBeenCalledOnce()
+  })
+  it('refuses to upload local days under another version or outside the account', async () => {
+    const { runtime } = await setup()
+    const account = genesis('account')
+    const local = { ...account, version: 25, action: { kind: 'local_activity_day' } }
+    const push = vi.spyOn(encryptedSyncV3Api, 'pushAccount')
+    const projectPush = vi.spyOn(encryptedSyncV3Api, 'pushGame')
+    for (const event of [{ ...local, version: 1 }, { ...local, header: genesis('project').header }, { ...account, version: 25 }]) {
+      vi.mocked(invoke).mockResolvedValue([{ event, nonce: [1], ciphertext: [2] }])
+      await expect(runtime.uploadGame('a', DEVICE)).rejects.toThrow('game_scope_mismatch')
+    }
+    expect(push).not.toHaveBeenCalled()
+    expect(projectPush).not.toHaveBeenCalled()
   })
   it('decrypts and authenticates both reader domains without routing Game to catalogs',async()=>{
     const {runtime}=await setup();const rows:Array<Record<string,string|number|number[]|null>>=[]

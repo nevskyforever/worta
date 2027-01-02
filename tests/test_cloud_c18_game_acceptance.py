@@ -66,7 +66,7 @@ def _game_requests(tmp, path, identity, user, amk):
             endpoint += '?native_game_version=3'
         elif item['event']['version'] == 4:
             endpoint += '?native_game_version=4'
-        elif item['event']['version'] == 24 or (account and item['event']['version'] in range(5, 24)):
+        elif item['event']['version'] == 24 or (account and item['event']['version'] in range(5, 26)):
             endpoint += f"?native_game_version={item['event']['version']}"
         yield item, endpoint, body
 
@@ -582,6 +582,60 @@ def test_legacy_deposit_return_once_across_devices(cloud_client, tmp_path):
         assert fields['deposit'] is None and len(fields['deposit_history']) == 1
         assert fields['deposit_history'][0]['original_deposit'] == gamer['bank_account']['fields']['deposit']
     assert projections(a) == projections(b)
+
+
+def test_local_activity_day_reaches_second_device_without_the_local_project(cloud_client, tmp_path):
+    client, engine, user, token, headers, a, ia, b, ib, amk, _ = _game_pair(cloud_client, tmp_path)
+    command(tmp_path, a, ia, user, 'begin', now=NOW)
+    emit_game(client, tmp_path, token, a, ia, user, amk)
+    for path, identity in ((a, ia), (b, ib)):
+        receive_mixed(client, tmp_path, token, path, identity, user, amk)
+        caps = declaration(identity['device_id'])
+        caps['account'].update(streak_reward_events=True, activity_events=True, local_streak_events=True)
+        assert client.put(GAME_READERS, headers=headers, json=caps).status_code == 204
+    with engine.connect() as db:
+        cursor = db.scalar(text('SELECT current_sequence FROM sync_user_state'))
+    # The built-in project's stages have no streak of their own.
+    project = dict(id='private-project', name='Общий проект', infinite=True, unit='symbols',
+                   status='активен', stages_enabled=True, streak_enabled=True)
+    stage = dict(id='private-stage', name='Local manuscript', infinite=True, unit='symbols',
+                 status='активен', work_method='manual', streak_enabled=False)
+    with sqlite3.connect(a) as db:
+        register_remote_apply_authorization_guard(db)
+        db.executemany('INSERT OR REPLACE INTO settings(key,value_json) VALUES(?,?)',
+                       [('global_streak', 'true'), ('game_mode', 'true'),
+                        ('streak_mode', '"activity"'), ('streak_min_symbols', '100')])
+        db.execute('INSERT INTO projects(id,name,infinite,unit,status,payload_json) VALUES(?,?,1,?,?,?)',
+                   (project['id'], project['name'], project['unit'], project['status'], json.dumps(project)))
+        db.execute('INSERT INTO project_order VALUES(?,1)', (project['id'],))
+        db.execute('INSERT INTO stages(id,project_id,name,infinite,unit,status,payload_json) VALUES(?,?,?,1,?,?,?)',
+                   (stage['id'], project['id'], stage['name'], stage['unit'], stage['status'], json.dumps(stage)))
+        db.execute('INSERT INTO stage_order VALUES(?,?,0)', (stage['id'], project['id']))
+    result = _native_bridge(tmp_path, dict(action='progress', database_path=str(a), step='manual',
+        local_account_id=ia['local_account_id'], device_id=ia['device_id'], canonical_user_id=user,
+        project_id=project['id'], stage_id=stage['id'], total=100, expected=[]))
+    day = result['entry']['writing_day']
+    (pending, endpoint, body), = _game_requests(tmp_path, a, ia, user, amk)
+    event = pending['event']
+    assert endpoint.endswith('/account/push?native_game_version=25')
+    assert event['action']['kind'] == 'local_activity_day' and event['action']['writing_day'] == day
+    assert event['action']['rewards_enabled'] is True
+    for value in (project['id'], project['name'], stage['id'], stage['name']):
+        assert value not in json.dumps(event, ensure_ascii=False)
+    client.headers.update({'X-Worta-Game-Reader': '24', 'X-Worta-Local-Streak-Reader': '1'})
+    assert emit_game(client, tmp_path, token, a, ia, user, amk, lose=True) == [(endpoint, body)]
+    for path, identity in ((a, ia), (b, ib)):
+        assert receive_mixed(client, tmp_path, token, path, identity, user, amk) == ['applied']
+    assert projections(a) == projections(b)
+    assert dict(projections(b))['account']['global_streak']['last_reward_day'] == day
+    with engine.connect() as db:
+        assert db.execute(text('SELECT entity_type,project_id FROM sync_events WHERE server_sequence>:cursor'),
+                          dict(cursor=cursor)).all() == [('account_game', None)]
+    with sqlite3.connect(a) as db:
+        local = db.execute('SELECT payload_json FROM projects WHERE id=?', (project['id'],)).fetchone()
+        assert json.loads(local[0])['streaks'] == [dict(__type__='date', value=day)]
+    with sqlite3.connect(b) as db:
+        assert db.execute('SELECT 1 FROM projects WHERE id=?', (project['id'],)).fetchone() is None
 
 
 def test_game_real_postgresql_two_devices_reward_once_and_bidirectional(cloud_client, tmp_path):

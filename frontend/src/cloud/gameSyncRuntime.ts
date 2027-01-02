@@ -109,6 +109,7 @@ export class GameSyncRuntime extends ProgressSyncRuntime {
       // account action as an unversioned event, even on an older server.
       const version = row.event.version === 1 || row.event.version === 2 ? undefined : row.event.version
       if (version && version !== 24 && h.scope !== 'account') throw new GameSyncError('game_scope_mismatch')
+      if ((version === 25) !== (row.event.action.kind === 'local_activity_day')) throw new GameSyncError('game_scope_mismatch')
       if (version) {
         const gate = await this.auth.authorized(t => encryptedSyncV3Api.gameReaderGate(t, version))
         this.assertCurrent(context)

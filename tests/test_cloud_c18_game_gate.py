@@ -26,7 +26,8 @@ def declaration(device):
 
 def test_game_capability_strict_schema():
     body = declaration(str(uuid4()))
-    for field in ('merge_events', 'reconcile_events', 'auto_freeze_events', 'streak_reward_events', 'activity_events'):
+    for field in ('merge_events', 'reconcile_events', 'auto_freeze_events', 'streak_reward_events',
+                  'activity_events', 'local_streak_events'):
         assert getattr(GameReaderCapabilities.model_validate(body).account, field) is False
         for domain, value in (('project', True), ('account', 1), ('account', 'true'), ('account', None)):
             invalid = deepcopy(body)
@@ -198,7 +199,7 @@ def test_game_registered_all_device_gate_and_progress_dependency(cloud_client):
         assert client.put(PATH, headers=headers, json=request).status_code == 204
     assert client.get(merges, headers=headers).json() == dict(ready=True, missing_devices=0)
     reconciliations = PATH + '?web_game_version=21'
-    assert client.get(PATH + '?web_game_version=25', headers=headers).status_code == 422
+    assert client.get(PATH + '?web_game_version=26', headers=headers).status_code == 422
     for missing, device in zip((3, 2, 1), devices):
         assert client.get(reconciliations, headers=headers).json() == dict(ready=False, missing_devices=missing)
         request['device_id'] = device
@@ -226,6 +227,23 @@ def test_game_registered_all_device_gate_and_progress_dependency(cloud_client):
         request['account']['activity_events'] = True
         assert client.put(PATH, headers=headers, json=request).status_code == 204
     assert client.get(activity, headers=headers).json() == dict(ready=True, missing_devices=0)
+    local_streaks = PATH + '?web_game_version=25'
+    for missing, device in zip((3, 2, 1), devices):
+        assert client.get(local_streaks, headers=headers).json() == dict(
+            ready=False, missing_devices=missing, web_game_version=25)
+        request['device_id'] = device
+        request['account']['local_streak_events'] = True
+        assert client.put(PATH, headers=headers, json=request).status_code == 204
+    assert client.get(local_streaks, headers=headers).json() == dict(
+        ready=True, missing_devices=0, web_game_version=25)
+    for field in ('streak_reward_events', 'activity_events', 'local_streak_events'):
+        older = deepcopy(request)
+        del older['account'][field]
+        assert client.put(PATH, headers=headers, json=older).status_code == 204
+        assert client.get(local_streaks, headers=headers).json() == dict(
+            ready=False, missing_devices=1, web_game_version=25)
+    assert client.get(activity, headers=headers).json() == dict(ready=True, missing_devices=0)
+    del request['account']['local_streak_events']
     del request['account']['activity_events']
     assert client.put(PATH, headers=headers, json=request).status_code == 204
     assert client.get(activity, headers=headers).json() == dict(ready=False, missing_devices=1)
@@ -279,7 +297,7 @@ def test_game_forward_upgrade_preserves_registered_devices(cloud_client):
     device = str(uuid4())
     assert client.put(f'/api/v1/sync/devices/{device}', headers=headers).status_code == 200
     config = Config(str(ROOT / 'alembic.ini'))
-    assert ScriptDirectory.from_config(config).get_heads() == ['activity_streaks']
+    assert ScriptDirectory.from_config(config).get_heads() == ['local_streak_events']
     command.downgrade(config, 'c18_progress_readers')
     with engine.connect() as db:
         before = db.execute(text('SELECT user_id,device_id,last_ack_sequence,progress_reader_version FROM sync_devices')).all()
@@ -288,12 +306,13 @@ def test_game_forward_upgrade_preserves_registered_devices(cloud_client):
     with engine.connect() as db:
         assert db.execute(text('SELECT user_id,device_id,last_ack_sequence,progress_reader_version FROM sync_devices')).all() == before
         assert db.execute(text('SELECT project_game_frame_version,project_game_codec_version,project_game_reader_version,project_game_compression_zero,account_game_frame_version,account_game_codec_version,account_game_reader_version,account_game_compression_zero FROM sync_devices')).one() == (0, 0, 0, False, 0, 0, 0, False)
-        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'activity_streaks'
+        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == 'local_streak_events'
         assert db.scalar(text('SELECT account_game_merge_events FROM sync_devices')) is False
         assert db.scalar(text('SELECT account_game_reconcile_events FROM sync_devices')) is False
         assert db.scalar(text('SELECT account_game_auto_freeze_events FROM sync_devices')) is False
         assert db.scalar(text('SELECT account_game_streak_reward_events FROM sync_devices')) is False
         assert db.scalar(text('SELECT account_game_activity_events FROM sync_devices')) is False
+        assert db.scalar(text('SELECT account_game_local_streak_events FROM sync_devices')) is False
     accept_current_legal_documents(client,headers)
     assert client.get(PATH, headers=headers).json() == dict(ready=False, missing_devices=1)
     reader = declaration(device)
@@ -408,7 +427,7 @@ def test_game_opaque_publication_gate_blocks_both_domains_and_non_game_continuat
     assert client.post(account_push, headers=headers, params={**snapshot, 'web_game_version': 20}, json=edit).status_code == 422
     assert client.post(account_push, headers=headers, params={**snapshot, 'web_game_version': 21}, json=edit).status_code == 422
     assert client.post(account_push, headers=headers, params={**snapshot, 'web_game_version': 23}, json=edit).status_code == 422
-    assert client.post(account_push, headers=headers, params={'native_game_version': 25}, json=edit).status_code == 422
+    assert client.post(account_push, headers=headers, params={'native_game_version': 26}, json=edit).status_code == 422
     denied_freeze = client.post(account_push, headers=headers, params={**snapshot, 'web_game_version': 22}, json=edit)
     assert denied_freeze.status_code == 409 and denied_freeze.json()['detail']['code'] == 'game_readers_not_ready'
     native = deepcopy(edit)
@@ -465,7 +484,7 @@ def test_game_opaque_publication_gate_blocks_both_domains_and_non_game_continuat
     with pytest.raises(RuntimeError, match='version 23 streak reward reader support'):
         command.downgrade(config, 'document_delta')
     with engine.connect() as db:
-        assert db.scalar(text('SELECT version_num FROM alembic_version')) == 'activity_streaks'
+        assert db.scalar(text('SELECT version_num FROM alembic_version')) == 'local_streak_events'
         assert db.scalar(text('SELECT count(*) FROM sync_devices WHERE account_game_merge_events')) == 3
         assert db.scalar(text('SELECT count(*) FROM sync_devices WHERE account_game_reconcile_events')) == 3
         assert db.scalar(text('SELECT count(*) FROM sync_devices WHERE account_game_auto_freeze_events')) == 3
@@ -473,6 +492,149 @@ def test_game_opaque_publication_gate_blocks_both_domains_and_non_game_continuat
         assert db.scalar(text("SELECT count(*) FROM sync_events WHERE entity_type='account_game'")) == 7
     with pytest.raises(RuntimeError, match='Game history'):
         command.downgrade(config, 'c18_progress_readers')
+
+
+def test_local_streak_only_pins_new_native_account_writes_and_protects_history(cloud_client):
+    from test_cloud_c18_metadata import _event, _object, _request
+
+    client, engine = cloud_client
+    user = str(create_user(engine))
+    headers = _headers(login(client).json()['access_token'])
+    old = {**headers, 'X-Worta-Game-Reader': '24'}
+    current = {**old, 'X-Worta-Local-Streak-Reader': '1'}
+    api = '/api/v3/sync/encrypted/'
+    push = api + 'account/push'
+    native = push + '?native_game_version=25'
+    gate = PATH + '?web_game_version=25'
+    sender, reader = str(uuid4()), str(uuid4())
+    assert client.options(native, headers={
+        'Origin': 'tauri://localhost', 'Access-Control-Request-Method': 'POST',
+        'Access-Control-Request-Headers': 'Authorization, X-Worta-Game-Reader, X-Worta-Local-Streak-Reader',
+    }).status_code == 200
+
+    def declare(device, upgraded):
+        body = declaration(device)
+        body['account'].update(streak_reward_events=True, activity_events=True)
+        if upgraded:
+            body['account']['local_streak_events'] = True
+        assert client.put(PATH, headers=headers, json=body).status_code == 204
+
+    def account_event(revision):
+        key = str(uuid4())
+        event = _event(event_id=key, canonical_user_id=user, scope='account', entity_id='game:' + key,
+                       entity_type='account_game', revision=revision)
+        del event['project_id']
+        return _request(sender, event, dict(_object(), crypto_version=2, aad_version=2))
+
+    def snapshot():
+        with engine.connect() as db:
+            return (db.execute(text('SELECT current_sequence,activity_required,local_streak_required '
+                                    'FROM sync_user_state')).one(),
+                    db.scalar(text('SELECT count(*) FROM sync_events')),
+                    db.execute(text('SELECT last_seen_at,last_ack_sequence FROM sync_devices ORDER BY device_id')).all())
+
+    def conflict(response, code='local_streak_reader_required'):
+        assert response.status_code == 409 and response.json()['detail']['code'] == code
+
+    for device in (sender, reader):
+        assert client.put(f'/api/v1/sync/devices/{device}', headers=headers).status_code == 200
+        support(client, headers, device)
+        declare(device, False)
+    assert client.post('/api/v2/sync/encrypted/cutover', headers=headers,
+                       json=dict(expected_cutover_epoch=0)).status_code == 200
+    for device in (sender, reader):
+        assert client.post(api + 'reader-ready', headers=headers,
+                           json=dict(device_id=device, reader_transport_version=3)).status_code == 204
+    assert client.post(api + 'cutover', headers=headers, json=dict(expected_cutover_epoch=1)).status_code == 200
+    # No project registration or project upload. Existing readers and receipts remain usable.
+    initial = account_event(1)
+    assert client.post(push, headers=old, json=initial).status_code == 200
+    protocol = dict(protocol_version=3, encrypted_sync_version=3, device_id=reader)
+    pull = {**protocol, 'since': 0}
+    assert client.get(api + 'pull', headers=old, params=pull).status_code == 200
+    assert client.post(api + 'ack', headers=old, json={**protocol, 'cursor': 1}).status_code == 204
+    declare(sender, True)
+    declare(reader, True)
+    assert client.get(gate, headers=headers).json()['ready']
+    first = account_event(2)
+    assert client.post(push, params=dict(web_game_version=25, expected_cursor=1, expected_epoch=2,
+                                        game_parent=initial['items'][0]['event']['event_id']),
+                       headers=current, json=first).status_code == 422
+    assert client.post(api + 'push?native_game_version=25', headers=current,
+                       json=_request(sender, _event())).status_code == 422
+    assert client.post(native + '&native_game_version=24', headers=current, json=first).status_code == 422
+    assert client.post(native, headers=current, json={**first, 'items': first['items'] + initial['items']}).status_code == 422
+    other = deepcopy(first)
+    other['items'][0]['event']['entity_type'] = 'folder'
+    assert client.post(native, headers=current, json=other).status_code == 422
+    # Recheck declarations under the account lock after preflight.
+    declare(reader, False)
+    conflict(client.post(native, headers=current, json=first), 'game_readers_not_ready')
+    declare(reader, True)
+    before = snapshot()
+    conflict(client.post(native, headers=old, json=first))
+    assert snapshot() == before
+    retry = client.post(native, headers=current, json=initial)
+    assert retry.status_code == 200 and retry.json()['results'][0]['duplicate']
+    with engine.connect() as db:
+        assert db.execute(text('SELECT current_sequence,local_streak_required FROM sync_user_state')).one() == (1, False)
+
+    # Before v25 is used, a rollback and a repeated upgrade retain the previous reader, event and ACK.
+    config = Config(str(ROOT / 'alembic.ini'))
+    command.downgrade(config, 'activity_streaks')
+    with engine.connect() as db:
+        assert 'local_streak_required' not in {c['name'] for c in inspect(db).get_columns('sync_user_state')}
+        assert 'account_game_local_streak_events' not in {c['name'] for c in inspect(db).get_columns('sync_devices')}
+    command.upgrade(config, 'head')
+    command.upgrade(config, 'head')
+    assert client.get(gate, headers=headers).json() == dict(
+        ready=False, missing_devices=2, web_game_version=25)
+    assert client.get(PATH + '?web_game_version=24', headers=headers).json()['ready']
+    assert client.get(api + 'pull', headers=old, params=pull).json()['items'][0]['object'] == initial['items'][0]['object']
+    declare(sender, True)
+    declare(reader, True)
+    for duplicate in (False, True):
+        result = client.post(native, headers=current, json=first)
+        assert result.status_code == 200 and result.json()['results'] == [
+            dict(event_id=first['items'][0]['event']['event_id'], server_sequence=2, duplicate=duplicate)]
+    with pytest.raises(RuntimeError, match='version 25 local streak reader support'):
+        command.downgrade(config, 'activity_streaks')
+    # The binary now running may be older than the installation which declared support.
+    recovery = '/api/v3/recovery/encrypted/history'
+    page = dict(expected_cursor=2, expected_epoch=2, since=0)
+    ack = {**protocol, 'cursor': 2}
+    before = snapshot()
+    for stale in (old, {**current, 'X-Worta-Local-Streak-Reader': '0'},
+                  [*current.items(), ('X-Worta-Local-Streak-Reader', '1')]):
+        conflict(client.get(api + 'pull', headers=stale, params=pull))
+        conflict(client.post(api + 'ack', headers=stale, json=ack))
+    partial = {**headers, 'X-Worta-Local-Streak-Reader': '1'}
+    conflict(client.get(api + 'pull', headers=partial, params=pull), 'game_reader_required')
+    conflict(client.post(api + 'ack', headers=partial, json=ack), 'game_reader_required')
+    conflict(client.get(recovery, headers=old, params=page))
+    assert client.get(recovery, headers=current, params=page).status_code == 200
+    next_event = account_event(3)
+    conflict(client.post(push, headers=old, json=next_event))
+    conflict(client.post(push + '?native_game_version=24', headers=old, json=next_event))
+    conflict(client.post(push + '?native_game_version=24', headers=partial, json=next_event), 'game_reader_required')
+    assert snapshot() == before
+    declare(reader, False)
+    before = snapshot()
+    conflict(client.get(api + 'pull', headers=old, params=pull))
+    conflict(client.get(api + 'pull', headers=current, params=pull), 'local_streak_declaration_required')
+    conflict(client.post(api + 'ack', headers=current, json=ack), 'local_streak_declaration_required')
+    assert snapshot() == before
+    with engine.connect() as db:
+        assert db.execute(text('SELECT current_sequence,local_streak_required FROM sync_user_state')).one() == (2, True)
+        assert db.scalar(text('SELECT max(last_ack_sequence) FROM sync_devices')) == 1
+        assert db.scalar(text('SELECT count(*) FROM cloud_projects')) == 0
+    declare(reader, True)
+    result = client.get(api + 'pull', headers=current, params=pull)
+    assert result.status_code == 200 and result.json()['items'][1]['object'] == first['items'][0]['object']
+    assert 'X-Worta-Local-Streak-Reader' in result.headers['vary']
+    assert client.post(api + 'ack', headers=current, json=ack).status_code == 204
+    assert client.post(push, headers=current, json=next_event).json()['results'] == [
+        dict(event_id=next_event['items'][0]['event']['event_id'], server_sequence=3, duplicate=False)]
 
 
 def test_loss_reader_upgrade_and_safe_downgrade(cloud_client):

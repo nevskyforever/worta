@@ -586,7 +586,20 @@ pub(crate) fn refresh_global_loss(
     day: &str,
     now: &str,
 ) -> Result<bool, String> {
-    let game_mode = GameApplicationService::enabled(connection);
+    refresh_global_loss_with_mode(
+        connection,
+        day,
+        now,
+        GameApplicationService::enabled(connection),
+    )
+}
+
+pub(crate) fn refresh_global_loss_with_mode(
+    connection: &Connection,
+    day: &str,
+    now: &str,
+    game_mode: bool,
+) -> Result<bool, String> {
     if !game_mode && !crate::daily_goals::setting(connection, "global_streak")? {
         return Ok(false);
     }
@@ -776,7 +789,10 @@ pub fn process_pending_events(
         ).map_err(|e| e.to_string())?;
     }
     let before_calendar = transaction.total_changes();
-    refresh_global_loss(&transaction, &day, &now)?;
+    let calendar_ready = crate::daily_goals::settle_shared_days(&transaction, &day)?;
+    if calendar_ready {
+        refresh_global_loss(&transaction, &day, &now)?;
+    }
     let calendar_changed = transaction.total_changes() != before_calendar;
     // Several saves can share one timestamp. Preserve insertion order within
     // that second so a deletion never precedes the append it undoes.
@@ -958,7 +974,10 @@ pub fn process_pending_events(
     }
     // A partial addition can meet the cumulative target using yesterday's
     // surplus without qualifying for a second full writing reward.
-    if summary.processed > 0 && crate::daily_goals::portable_account(&transaction)? {
+    if calendar_ready
+        && summary.processed > 0
+        && crate::daily_goals::portable_account(&transaction)?
+    {
         let changes = transaction.total_changes();
         refresh_global_loss(&transaction, &day, &now)?;
         summary.calendar_changed |= transaction.total_changes() != changes;
@@ -3605,8 +3624,15 @@ fn project_state(
             .ok()
             .flatten()
     });
-    let global = restored
+    let confirmed = restored.as_ref().unwrap_or(&root["global_streak"]);
+    let pending = connection
+        .map(|db| crate::daily_goals::pending_global(db, confirmed, logical_day))
+        .transpose()
+        .map_err(GameError::Database)?
+        .flatten();
+    let global = pending
         .as_ref()
+        .or(restored.as_ref())
         .or_else(|| root_object.get("global_streak"))
         .and_then(Value::as_object)
         .or_else(|| root_object.get("game").and_then(Value::as_object));
@@ -3621,11 +3647,12 @@ fn project_state(
         .unwrap_or(global_length as i64)
         .max(global_length as i64);
     let buffs = active_buffs(gamer, effects_now, now);
-    let forecast = if enabled && !matches!(global_status.as_str(), "Off" | "Complete") {
-        global_streak_forecast(connection, root, logical_day, &buffs, effects_now, now)
-    } else {
-        None
-    };
+    let forecast =
+        if enabled && pending.is_none() && !matches!(global_status.as_str(), "Off" | "Complete") {
+            global_streak_forecast(connection, root, logical_day, &buffs, effects_now, now)
+        } else {
+            None
+        };
     let mut state = json!({
         "enabled": enabled, "server_time": now,
         "profile": {"level": level, "experience": number_field(gamer, "exp", 0.0).max(0.0), "next_level_experience": next_level_experience, "coins": number_field(gamer, "coins", 0.0), "inflation": number_field(gamer, "inflation", 1.0).max(1.0), "health": number_field(gamer, "health", max_health as f64).clamp(0.0, max_health as f64), "max_health": max_health, "inspiration": number_field(gamer, "inspiration", 0.0).clamp(0.0, 100.0), "max_inspiration": 100, "writing_session_streak": integer_field(gamer, "writing_session_streak", 0).max(0), "session_streak_shields": integer_field(gamer, "session_streak_shields", 0).clamp(0, 3), "session_grade_boosts": integer_field(gamer, "session_grade_boosts", 0).clamp(0, 1), "pending_bonuses": {"writing": number_field(gamer, "writing_reward_bonus", 0.0), "session": number_field(gamer, "session_reward_bonus", 0.0), "challenge": number_field(gamer, "challenge_reward_bonus", 0.0), "manuscript": number_field(gamer, "manuscript_reward_bonus", 0.0)}},
@@ -3711,7 +3738,7 @@ impl GameApplicationService {
         })
     }
 
-    fn configured_now(connection: &Connection) -> Option<String> {
+    pub(crate) fn configured_now(connection: &Connection) -> Option<String> {
         if !crate::developer_mode_available() {
             return None;
         }
@@ -6825,6 +6852,8 @@ mod tests {
         db.execute_batch(
             "CREATE TABLE settings(key TEXT, value_json TEXT);
             INSERT INTO settings VALUES ('global_streak','true'),('game_mode','true');
+            CREATE TABLE domain_events(event_id TEXT, event_type TEXT, effective_date TEXT, created_at TEXT,
+                context_json TEXT, consumer TEXT, status TEXT, processed_at TEXT, failed_at TEXT);
             CREATE TABLE cloud_game_migrations(account_id TEXT, owner_key TEXT, lifecycle TEXT);
             CREATE TABLE cloud_game_blockers(account_id TEXT);
             CREATE TABLE cloud_game_events(account_id TEXT, state TEXT);",

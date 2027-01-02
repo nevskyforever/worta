@@ -5,7 +5,7 @@ import { applyAward } from './gameAwards'
 import { canonical } from './projectMetadataCodec'
 import { progressMicros } from './progressCodec'
 import { perfumeBonus, perfumePrices, writingPerfumes } from './perfumes'
-import { creditRewards } from '@/platform/web/streakEffects'
+import { creditRewards, globalReward } from '@/platform/web/streakEffects'
 import { changeGameAmount, decimal, formatGameMicros, tenth } from './gameBalance'
 import { freezeAfter, GAME_LIMITS, validateAccountProjection, validateGameEvent, type GameEvent, type ProjectGameEvent, type AccountGameBase, type StreakBase, type GameReward } from './gameCodec'
 export interface ProjectGameState { streak: StreakBase; completion_claimed: boolean }
@@ -180,6 +180,36 @@ export function transitionGame(e:GameEvent,parent?:GameState,source?:ProjectGame
       if(index>=0){if(account.inventory[index]!.count===1)account.inventory.splice(index,1);else account.inventory[index]!.count--;account.health=account.max_health}
     }
     return account
+  }
+  if (a.kind === 'local_activity_day') {
+    if (!('global_streak' in state) || source) fail()
+    const streak = state.global_streak
+    const day = a.writing_day
+    const last = streak.history.at(-1)?.day
+    if (!streak.enabled || (last && last >= day) || (streak.last_reward_day && streak.last_reward_day >= day)
+      || (streak.lost_day && streak.lost_day > day)) fail()
+    if (last && Date.parse(day) - Date.parse(last) > 86_400_000) {
+      // When rewards are enabled the existing loss action must settle the gap first.
+      if (a.rewards_enabled) fail()
+      streak.history = []
+    }
+    if (streak.history.length >= GAME_LIMITS.days) fail()
+    const reward = a.rewards_enabled
+      ? globalReward(state, streak.history.length + 1, new Date(e.header.updated_at), a.utc_offset_minutes)
+      : undefined
+    if (!streak.history.length) streak.freezes = 0
+    streak.history.push({ day, frozen: false })
+    streak.maximum = Math.max(streak.maximum, streak.history.length)
+    streak.last_reward_day = day
+    streak.lost_day = null
+    streak.lost_length = 0
+    if (reward) {
+      changeGameAmount(state, 'coins', progressMicros(reward.coins))
+      changeGameAmount(state, 'experience', progressMicros(reward.experience))
+      applyLevels(state)
+    }
+    validateAccountProjection(state)
+    return state
   }
   if (a.kind === 'planned_day') {
     const account = state as AccountGameBase

@@ -7,7 +7,7 @@ import { REPLAY_LIMITS, prepareReplayPage, replaySame, type ReplayAnchor } from 
 import { MAX_ENCRYPTED_SYNC_BATCH_CIPHERTEXT_BYTES } from '@/api/encryptedSync'
 import type { BrowserOutboxRecord, BrowserSyncScope, BrowserUploadReceipt } from './syncDurability'
 import { appendOnlineGame, type OnlineGame } from './onlineGame'
-import { creditRewards } from './streakEffects'
+import { creditRewards, globalReward } from './streakEffects'
 import { recoveredGlobalStreak } from './streakView'
 import { OnlineGameHistory } from './onlineGameHistory'
 import { OnlineProgress, type OnlineProjectGame } from './onlineProgress'
@@ -570,6 +570,9 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
         source = activity.actions.get(a.project_action_id)
         if (!source || event.header.event_id !== await gameActionId(context.userId, 'reward', a.project_action_id))
           fail('unsupported_history_family')
+      } else if (a.kind === 'local_activity_day') {
+        if (event.header.event_id !== await gameActionId(context.userId, a.kind,
+          [event.header.device_id, event.header.parents[0], a.writing_day])) fail('unsupported_history_family')
       } else if (a.kind === 'auto_freeze' || a.kind === 'planned_day') {
         if (event.header.event_id !== await gameActionId(context.userId, a.kind,
           [event.header.parents[0], a.writing_day, a.project_id, a.targets])) fail('unsupported_history_family')
@@ -599,6 +602,13 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
           text: '', loss: { damage, revived: damage === Number(priorState.health) && Number(game.state.health) > 0 } })
       }
       if (source?.action.kind === 'writing' && source.action.rewards_enabled === false) continue
+      if (a.kind === 'local_activity_day' && a.rewards_enabled && priorState) {
+        const length = game.state.global_streak.history.length
+        const reward = globalReward(priorState, length, new Date(event.header.updated_at), a.utc_offset_minutes)
+        const kind = length === 1 ? 'global_streak_started' : 'global_streak_continued'
+        notifications.push({ id: event.header.event_id, created_at: event.header.updated_at, status: 'new', tag: 'game',
+          text: '', reward: { kind, coins: Number(reward.coins), experience: Number(reward.experience) } })
+      }
       if (a.kind === 'global_streak' && (event.version === 1 || event.version === 23 || event.version === 24)) {
         if (event.version === 24 && a.before.history.at(-1)?.day === a.writing_day) continue
         const kind = a.after.history.length === 1 ? 'global_streak_started' : 'global_streak_continued'
@@ -698,7 +708,8 @@ async function readVerifiedHistory(input: ReadInput, notificationOnly: boolean, 
     // The single-origin Desktop importer cannot represent calendar or streak
     // credits. Show the verified online replay without opening a Web
     // write path or treating a native project as an empty Web bootstrap.
-    const nativeCalendar = linearAccount && !notificationOnly && accountEvents.some(({event}) => event.version === 22 || event.version === 23 || event.version === 24)
+    const nativeCalendar = linearAccount && !notificationOnly && accountEvents.some(({event}) =>
+      event.version === 22 || event.version === 23 || event.version === 24 || event.version === 25)
     const autoFreezeProjects = game && !batch && !notificationOnly && canPreview
       ? [...projectGames].map(([projectId, { games, progress }]) => {
           const metadata = snapshots.get(projectId)?.metadata

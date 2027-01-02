@@ -68,6 +68,7 @@ async def encrypted_push(http_request: Request, current: AuthenticatedUser = Dep
             session, current.user.id, request.device_id, request.items, transport_version=2,
             format_profile=read_profile(http_request), producers=read_producers(http_request, len(request.items)),
             accepts_activity=http_request.headers.getlist('X-Worta-Game-Reader') == ['24'],
+            accepts_local_streak=http_request.headers.getlist('X-Worta-Local-Streak-Reader') == ['1'],
             accepts_delta=http_request.headers.getlist('accept') == ['application/json; worta-document-delta=1'],
         )
 

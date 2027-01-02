@@ -70,6 +70,7 @@ export type AutoFreezeTarget = { stage_id: string | null; project_event_id: stri
 export type AccountGameAction =
   | { kind: 'auto_freeze'; writing_day: string; project_id: string; targets: AutoFreezeTarget[]; before_count: number; after_count: number }
   | { kind: 'planned_day'; writing_day: string; project_id: string; targets: AutoFreezeTarget[] }
+  | { kind: 'local_activity_day'; writing_day: string; utc_offset_minutes: number; rewards_enabled: boolean }
   | (CreativeRequest & {success:boolean;resolved_at:string})
   | DailyRequest
   | SessionEvent
@@ -89,7 +90,7 @@ export type AccountGameAction =
   | { kind: 'resolution'; selected_event_id: string }
   | { kind: 'merge'; selected_event_id: string }
 export interface ProjectGameEvent { version: 1 | 24; header: ProjectGameHeader; action: ProjectGameAction }
-export interface AccountGameEvent { version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24; header: AccountGameHeader; action: AccountGameAction }
+export interface AccountGameEvent { version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25; header: AccountGameHeader; action: AccountGameAction }
 export type GameEvent = ProjectGameEvent | AccountGameEvent
 export class GameCodecError extends Error { constructor(readonly code: string) { super(code) } }
 function fail(code = 'invalid_game_payload'): never { throw new GameCodecError(code) }
@@ -378,7 +379,8 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
     && ['genesis','adopt_local'].includes(String((e.action as Record<string,unknown>)?.kind))
     || project && h.rule === 'native-game-v1' && e.version === 24 && (e.action as Record<string, unknown>)?.kind === 'writing'
     || h.scope === 'account' && h.rule === 'native-game-v1' && (
-    (e.version === 23 || e.version === 24) && ['reward','global_streak'].includes(String((e.action as Record<string, unknown>)?.kind))
+    e.version === 25 && (e.action as Record<string, unknown>)?.kind === 'local_activity_day'
+    || (e.version === 23 || e.version === 24) && ['reward','global_streak'].includes(String((e.action as Record<string, unknown>)?.kind))
     || e.version === 22 && ['auto_freeze','planned_day'].includes(String((e.action as Record<string, unknown>)?.kind))
     || (e.version === 20 || e.version === 21) && (e.action as Record<string, unknown>)?.kind === 'merge'
     || e.version === 2 && (e.action as Record<string, unknown>)?.kind === 'global_streak'
@@ -448,6 +450,16 @@ export function validateGameEvent(value: unknown): asserts value is GameEvent {
         if (e.version !== 22) fail()
         validateCalendarDay(a, h.event_id, h.parents[0]!)
         break
+      case 'local_activity_day': {
+        exact(a, ['kind', 'writing_day', 'utc_offset_minutes', 'rewards_enabled'])
+        if (e.version !== 25 || !day(a.writing_day) || typeof a.rewards_enabled !== 'boolean'
+          || !Number.isSafeInteger(a.utc_offset_minutes) || Math.abs(Number(a.utc_offset_minutes)) > 840) fail()
+        // A custom writing day may still belong to yesterday before the writer's daily reset.
+        const localTime = Date.parse(h.updated_at) + Number(a.utc_offset_minutes) * 60_000
+        const elapsed = localTime - Date.parse(a.writing_day)
+        if (!(elapsed >= 0 && elapsed < 2 * 86_400_000)) fail()
+        break
+      }
       case 'reward': {
         const keys = ['kind', 'reward_id', 'project_id', 'project_action_id', 'reward']
         if (e.version === 24) {

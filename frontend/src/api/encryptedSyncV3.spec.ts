@@ -10,9 +10,10 @@ const descriptor = { event_id: EVENT, device_id: DEVICE, server_sequence: 1, pro
   entity_type: 'project_metadata' as const, operation: 'upsert' as const, revision: 1, updated_at: NOW, deleted_at: null }
 
 describe('mode-3 metadata transport boundary', () => {
-  it('explicitly advertises the activity and delta readers on pull, recovery and ACK, including after a downgrade on the same device', async () => {
+  it('keeps v24 CORS compatibility until challenged, then proves both readers on pull, recovery and ACK', async () => {
     const empty = { next_cursor: 0, items: [], has_more: false }
     const fetch = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ detail: { code: 'local_streak_reader_required' } }, { status: 409 }))
       .mockResolvedValueOnce(Response.json({ ...empty, protocol_version: 3, encrypted_sync_version: 3 }))
       .mockResolvedValueOnce(Response.json({ ...empty, current_cursor: 0, cutover_epoch: 2, delivery_version: 1, writer_transport_version: 3 }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
@@ -23,10 +24,13 @@ describe('mode-3 metadata transport boundary', () => {
       await encryptedSyncV3Api.ack('token', DEVICE, 0)
       await encryptedSyncV3Api.documentDeltaReader('token', DEVICE)
       const readers = fetch.mock.calls.map(([, options]) => new Headers(options?.headers).get('X-Worta-Game-Reader'))
-      expect(readers).toEqual(['24', '24', '24', null])
+      expect(fetch.mock.calls[1]![0]).toBe(fetch.mock.calls[0]![0])
+      expect(readers).toEqual(['24', '24', '24', '24', null])
+      const localReaders = fetch.mock.calls.map(([, options]) => new Headers(options?.headers).get('X-Worta-Local-Streak-Reader'))
+      expect(localReaders).toEqual([null, '1', '1', '1', null])
       const accept = fetch.mock.calls.map(([, options]) => new Headers(options?.headers).get('Accept'))
-      expect(accept).toEqual([...Array(3).fill('application/json; worta-document-delta=1'), 'application/json'])
-      expect(fetch.mock.calls[3]![1]?.body).toBe(JSON.stringify({ device_id: DEVICE, document_delta_v1: true }))
+      expect(accept).toEqual([...Array(4).fill('application/json; worta-document-delta=1'), 'application/json'])
+      expect(fetch.mock.calls[4]![1]?.body).toBe(JSON.stringify({ device_id: DEVICE, document_delta_v1: true }))
     } finally { fetch.mockRestore() }
   })
 

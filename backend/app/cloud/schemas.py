@@ -919,7 +919,7 @@ class WebProgressWriteGate(ContentNoteCapabilityGate):
 
 
 class WebGameWriteGate(ContentNoteCapabilityGate):
-    web_game_version: Literal[1] = 1
+    web_game_version: Literal[1, 25] = 1
 
 
 class ProgressReaderCapabilities(BaseModel):
@@ -979,6 +979,7 @@ class AccountGameReaderSupport(ProjectGameReaderSupport):
     auto_freeze_events: bool = Field(default=False, strict=True)
     streak_reward_events: bool = Field(default=False, strict=True)
     activity_events: bool = Field(default=False, strict=True)
+    local_streak_events: bool = Field(default=False, strict=True)
     codec_id: Literal[13]
     codec_version: Literal[0, 1, 2]
     reader_version: Literal[0, 1, 2]

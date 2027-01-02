@@ -91,7 +91,8 @@ export function accountDelta(event: AccountGameEvent, before: AccountGameBase, a
     kind: action.kind,
     coins, experience, inspiration: diff('inspiration'), health: levels ? 0n : diff('health'),
     // Calendar and streak credits are bound to the selected account and project histories.
-    incompatible: event.version === 23 || event.version === 24 || action.kind === 'auto_freeze' || action.kind === 'planned_day' || existing.size > 0 || levels < 0,
+    incompatible: event.version === 23 || event.version === 24 || event.version === 25
+      || action.kind === 'auto_freeze' || action.kind === 'planned_day' || existing.size > 0 || levels < 0,
     levelsEnabled: action.kind === 'adopt_local' || action.kind === 'session_finish',
     skills, points: after.available_skill_points - before.available_skill_points - 2 * levels,
     inventory, patches,

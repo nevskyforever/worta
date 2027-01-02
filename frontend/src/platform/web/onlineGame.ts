@@ -109,7 +109,7 @@ function accountProjection(previous: OnlineGame | undefined, event: AccountGameE
     return { head: h, state: mergeGame(previous.state, merge, event.version === 21) }
   if (event.action.kind === 'adopt_local' && !previous)
     return { head: h, state: structuredClone(event.action.base) }
-  if (previous && !['resolution','creative','challenge_focus','daily','specialization','session_start','session_cancel','session_finish','session_spark','weekly','bank','quest', 'award', 'creative_surge', 'skill', 'inventory', 'reward', 'global_streak', 'freeze', 'auto_freeze', 'planned_day'].includes(event.action.kind)) throw new Error('unsupported_game_history')
+  if (previous && !['resolution','creative','challenge_focus','daily','specialization','session_start','session_cancel','session_finish','session_spark','weekly','bank','quest', 'award', 'creative_surge', 'skill', 'inventory', 'reward', 'global_streak', 'freeze', 'auto_freeze', 'planned_day', 'local_activity_day'].includes(event.action.kind)) throw new Error('unsupported_game_history')
   return { head: h, state: transitionGame(event, previous?.state, source) as AccountGameBase }
 }
 
