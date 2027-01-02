@@ -51,6 +51,7 @@ function decide(current: Read, today: string, gameMode: boolean, preferences?: S
   const before = game.state.global_streak
   const globalLast = before.history.at(-1)?.day
   const globalDay = before.enabled && globalLast && following(globalLast)
+  const lostDay = before.enabled && !globalLast && before.lost_day
   const count = game.state.inventory.find(i => i.category === 'Предметы' && i.item_id === 'Заморозка')?.count ?? 0
   const affordable = (day: string, deadline?: string | null) => {
     const end = deadline && deadline < today ? Date.parse(deadline) + DAY : Date.parse(today)
@@ -77,6 +78,9 @@ function decide(current: Read, today: string, gameMode: boolean, preferences?: S
       // An opted-out source must never be charged via global-only fallback.
       if (globalDay && ((day >= globalDay && day < today) || (last.frozen && last.day >= globalDay))) hasGlobalSource = true
       const planned = plannedOwner && covered(project, owner, settings, day)
+      // Only a proven planned day immediately after the old series can
+      // restore it. Earlier days and paid freezes cannot bridge a loss.
+      if (lostDay && day < lostDay && (!planned || following(day) !== lostDay)) continue
       // The global history must first be extended, or an earlier loss recorded.
       if (planned && globalDay && day > globalDay) continue
       // When activity mode ended mid-gap, only reserve items for days on

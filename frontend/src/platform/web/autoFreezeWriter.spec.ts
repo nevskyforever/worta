@@ -4,7 +4,7 @@ import { encryptedSyncV3Api } from '@/api/encryptedSyncV3'
 import games from '@/cloud/__fixtures__/gameCodecV1.json'
 import projects from '@/cloud/__fixtures__/projectMetadataV2.json'
 import stages from '@/cloud/__fixtures__/stageCodecV1.json'
-import { frameGameEvent, unframeGameEvent, type AccountGameEvent, type ProjectGameEvent } from '@/cloud/gameCodec'
+import { frameGameEvent, streakLossAfter, unframeGameEvent, type AccountGameEvent, type ProjectGameEvent } from '@/cloud/gameCodec'
 import { gameActionId } from '@/cloud/gameProjectTransition'
 import type { ProjectMetadataEvent } from '@/cloud/projectMetadataCodec'
 import type { StructuralEvent } from '@/cloud/stageCodec'
@@ -144,7 +144,7 @@ it('uses the original global-only identity for an empty catalog and rejects inco
   expect(after.global_streak.freezes).toBe(1)
 })
 
-it('credits an advance on the current day without a freeze and rejects stale or deleted balances', async () => {
+async function setupAdvance() {
   const { current, project } = await setup(0)
   const stage = project.structure.stages[0]!.stage!
   stage.auto_freeze = false
@@ -153,6 +153,11 @@ it('credits an advance on the current day without a freeze and rejects stale or 
   project.games[0]!.writes = [{ settings: { ...stage }, fact, previous: 0n }]
   project.progress.push({ project_id: 'p', stage_id: 's', event_id: crypto.randomUUID(),
     base_total: '0.000000', entries: [{ ...fact }] })
+  return { current, project, stage }
+}
+
+it('credits an advance on the current day without a freeze and rejects stale or deleted balances', async () => {
+  const { current, project, stage } = await setupAdvance()
   const next = () => nextAutoFreeze(current, device, '2026-10-02')
   const event = (await next())!
   expect(event).toMatchObject({ version: 22, action: { kind: 'planned_day', writing_day: '2026-10-02' } })
@@ -169,6 +174,36 @@ it('credits an advance on the current day without a freeze and rejects stale or 
   project.progress[0]!.entries[0]!.new_total = '200.000000'
   current.game.state.global_streak.history[0]!.day = '2026-09-30'
   expect(await next()).toBeUndefined()
+})
+
+it('does not reopen a lost global streak by replaying a previously covered day', async () => {
+  const { current } = await setupAdvance()
+  const before = current.game.state.global_streak
+  before.history[0]!.day = '2026-10-02'
+  current.game.state.global_streak = streakLossAfter(before, '2026-10-04')!
+  expect(current.game.state.global_streak.lost_day).toBe('2026-10-04')
+  expect(needsAutoFreeze(current, '2026-10-04')).toBe(false)
+  expect(await nextAutoFreeze(current, device, '2026-10-04')).toBeUndefined()
+})
+
+it.each(['2026-09-29', '2026-09-30', '2026-10-01'])('allows an earned bridge or a fresh planned day after a series ending %s', async last => {
+  const { current } = await setupAdvance()
+  const before = current.game.state.global_streak
+  before.history[0]!.day = last
+  current.game.state.global_streak = streakLossAfter(before, today)!
+  expect((await nextAutoFreeze(current, device, today))?.action).toMatchObject({
+    kind: 'planned_day', writing_day: '2026-10-02',
+  })
+})
+
+it('skips a closed local gap without spending a freeze or blocking a sibling on the loss date', async () => {
+  const { current, project } = await setup(2, ['old', 'recent'])
+  current.game.state.global_streak = streakLossAfter(current.game.state.global_streak, today)!
+  const recent = project.games.find(g => g.event.header.stage_id === 'recent')!
+  recent.displayStreak!.history[0]!.day = '2026-10-02'
+  expect((await nextAutoFreeze(current, device, '2026-10-04'))?.action).toMatchObject({
+    kind: 'auto_freeze', writing_day: today, before_count: 2, after_count: 1, targets: [{ stage_id: 'recent' }],
+  })
 })
 
 it.each(['ready', 'gate_closed', 'legacy', 'unresolved', 'empty'])('refreshes missed days from verified data (%s)', async mode => {

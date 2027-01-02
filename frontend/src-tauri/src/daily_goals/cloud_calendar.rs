@@ -6,11 +6,19 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type Groups = BTreeMap<(i64, bool, String), Vec<Value>>;
 
+// Loss is dated two days after the last credit. Only a proven planned
+// day in the intervening gap can reconnect that series (display_global_streak).
+// Replaying older credits would create a second loss for the same dates.
+fn already_settled(next: i64, loss: Option<i64>, earned: bool) -> bool {
+    loss.is_some_and(|lost| next < lost && (next < lost - 1 || !earned))
+}
+
 fn collect(
     db: &Connection,
     account: &str,
     today: i64,
     stock: u64,
+    loss: Option<i64>,
 ) -> Result<(Groups, BTreeSet<i64>), String> {
     let history = crate::game_sync::FreezeHistory::current(db, account)?;
     let preferences = crate::streak_preferences::read(db)?;
@@ -58,17 +66,24 @@ fn collect(
         if last >= end || today - last > 10_000 {
             continue;
         }
-        sources.insert(last + 1);
+        let next = last + 1;
+        let planned = has_own_plan(&entity);
+        let mut missed = next;
+        while missed <= end && planned && view.plan.earned(&entity, missed) {
+            missed += 1;
+        }
+        if already_settled(next, loss, missed > next) {
+            continue;
+        }
+        sources.insert(next);
         let target = json!({"stage_id":stage,"project_event_id":view.head});
         // Don't manufacture progress. Each planned day has to be proved by
         // text already present on that date, before considering inventory.
-        let mut missed = last + 1;
-        while missed <= end && has_own_plan(&entity) && view.plan.earned(&entity, missed) {
+        for day in next..missed {
             groups
-                .entry((missed, false, project.clone()))
+                .entry((day, false, project.clone()))
                 .or_default()
                 .push(target.clone());
-            missed += 1;
         }
         let through = end.min(today - 1);
         if missed > through {
@@ -166,9 +181,14 @@ pub(crate) fn settle_cloud_calendar(
     } else {
         0
     };
-    let (mut groups, sources) = collect(db, &account, today, stock)?;
-    let enabled =
-        crate::game_projection::streak_base(&state["global_streak"], true)?["enabled"] == true;
+    let global = crate::game_projection::streak_base(&state["global_streak"], true)?;
+    let enabled = global["enabled"] == true;
+    let loss = if enabled && global["history"][0].is_null() {
+        global["lost_day"].as_str().and_then(date_days)
+    } else {
+        None
+    };
+    let (mut groups, sources) = collect(db, &account, today, stock, loss)?;
     reserve_stock(&mut groups, if enabled { stock } else { 0 });
     let mut deferred = BTreeSet::new();
     for ((date, frozen, project), mut targets) in groups {
@@ -218,6 +238,19 @@ pub(crate) fn settle_cloud_calendar(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn closed_series_only_allows_a_proven_gap_or_a_new_start() {
+        for day in 18..=21 {
+            assert!(already_settled(day, Some(23), true));
+            assert!(already_settled(day, Some(23), false));
+        }
+        assert!(already_settled(22, Some(23), false));
+        assert!(!already_settled(22, Some(23), true));
+        assert!(!already_settled(23, Some(23), false));
+        assert!(!already_settled(24, Some(23), true));
+        assert!(!already_settled(18, None, true));
+    }
+
     #[test]
     fn insufficient_stock_never_buys_only_the_last_day_of_a_gap() {
         let mut groups = Groups::new();
